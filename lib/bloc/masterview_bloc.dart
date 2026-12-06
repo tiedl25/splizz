@@ -59,7 +59,7 @@ class MasterViewCubit extends Cubit<MasterViewState> {
     emit(newState);
   }
 
-  void showInvitationDialog(final String? permissionId) {
+  void showInvitationDialog(String? permissionId) {
     if (permissionId != null) {
       final newState = MasterViewInvitationDialog(
         sharedPreferences: state.sharedPreferences,

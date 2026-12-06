@@ -35,7 +35,7 @@ class DetailViewLoaded extends DetailViewState {
   factory DetailViewLoaded.fromShareDialog(DetailViewShareDialog state) =>
     DetailViewLoaded(item: state.item, unbalanced: state.unbalanced, showPieChart: state.showPieChart);
 
-  factory DetailViewLoaded.from(final state, {unbalanced, showPieChart}) =>
+  factory DetailViewLoaded.from(state, {unbalanced, showPieChart}) =>
     DetailViewLoaded(item: state.item, unbalanced: unbalanced ?? state.unbalanced, showPieChart: showPieChart ?? state.showPieChart);
 
   @override
@@ -115,7 +115,7 @@ class DetailViewMemberDialog extends DetailViewLoaded {
 
   DetailViewMemberDialog({required super.item, super.unbalanced, super.showPieChart, required this.member, this.editMode = false, this.name, this.color});
 
-  factory DetailViewMemberDialog.fromState(final state, final Member member, final bool editMode, final TextEditingController name, final Color? color) =>
+  factory DetailViewMemberDialog.fromState(state, Member member, bool editMode, TextEditingController name, Color? color) =>
     DetailViewMemberDialog(item: state.item, unbalanced: state.unbalanced, showPieChart: state.showPieChart, member: member, editMode: editMode, name: name, color: color);
 
   @override
@@ -136,7 +136,7 @@ class DetailViewAddMemberDialog extends DetailViewLoaded {
 
   DetailViewAddMemberDialog({required super.item, super.unbalanced, super.showPieChart, required this.color});
 
-  factory DetailViewAddMemberDialog.fromState(final state, Color color) =>
+  factory DetailViewAddMemberDialog.fromState(state, Color color) =>
     DetailViewAddMemberDialog(item: state.item, unbalanced: state.unbalanced, showPieChart: state.showPieChart, color: color);
 
   @override

@@ -6,6 +6,13 @@ allprojects {
 }
 
 subprojects {
+    if (name == 'google_sign_in_android') {
+        pluginManager.withPlugin('com.android.library') {
+            // This plugin uses Kotlin sources and our AGP 8 build uses external Kotlin.
+            pluginManager.apply('org.jetbrains.kotlin.android')
+        }
+    }
+
     afterEvaluate { project ->
         if (project.hasProperty('android')) {
             project.android {
