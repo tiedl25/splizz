@@ -109,7 +109,7 @@ class Item{
 
     for(int a=0; a<positive.length; a++){
       for(int b=0; b<negative.length; b++){
-        if(positive[a].balance > 0.005){
+        if(positive[a].balance > 0.005 && negative[b].balance < -0.005){
           double tmp = positive[a].balance;
           Member receiver = Member.fromMember(positive[a]);
           
