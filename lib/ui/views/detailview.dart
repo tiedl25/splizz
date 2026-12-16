@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_speed_dial/flutter_speed_dial.dart';
@@ -16,10 +18,18 @@ import 'package:splizz/ui/widgets/transactionList.dart';
 import 'package:splizz/ui/widgets/uiModels.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' hide User;
 
-class DetailView extends StatelessWidget { 
+class DetailView extends StatefulWidget {
   const DetailView({super.key, this.themeMode});
 
   final themeMode;
+
+  @override
+  State<DetailView> createState() => _DetailViewState();
+}
+
+class _DetailViewState extends State<DetailView> {
+  bool _isSearching = false;
+  String _transactionQuery = '';
 
   // Show Dialog Methods
 
@@ -90,21 +100,67 @@ class DetailView extends StatelessWidget {
 
   //Custom Widgets
 
-  Widget payoffButton(unbalanced, BuildContext context) {
+  Widget transactionHeader(bool unbalanced, BuildContext context) {
     final cubit = context.read<DetailViewCubit>();
+    final colors = Theme.of(context).colorScheme;
+    const searchBorder = OutlineInputBorder(
+      borderRadius: BorderRadius.all(Radius.circular(25)),
+      borderSide: BorderSide.none,
+    );
 
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 20),
       child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(transactions, style: TextStyle(fontSize: 30), textAlign: TextAlign.center),
+          Expanded(
+            child: _isSearching
+                ? TextField(
+                    autofocus: true,
+                    textInputAction: TextInputAction.search,
+                    style: Theme.of(context).textTheme.bodyMedium,
+                    decoration: InputDecoration(
+                      hintText: searchTransactions,
+                      isDense: true,
+                      filled: true,
+                      fillColor: colors.surfaceContainerHigh,
+                      border: searchBorder,
+                      enabledBorder: searchBorder,
+                      focusedBorder: searchBorder.copyWith(
+                        borderSide: BorderSide(color: colors.primary),
+                      ),
+                      contentPadding: const EdgeInsets.symmetric(vertical: 14),
+                      prefixIcon: const Icon(Icons.search, size: 20),
+                      prefixIconColor: colors.onSurfaceVariant,
+                      suffixIcon: IconButton(
+                        tooltip: closeTransactionSearch,
+                        icon: const Icon(Icons.close, size: 20),
+                        color: colors.onSurfaceVariant,
+                        onPressed: () => setState(() {
+                          _isSearching = false;
+                          _transactionQuery = '';
+                        }),
+                      ),
+                    ),
+                    onChanged: (value) => setState(() {
+                      _transactionQuery = value.trim().toLowerCase();
+                    }),
+                  )
+                : const Text(transactions, style: TextStyle(fontSize: 30)),
+          ),
+          if (_isSearching)
+            const SizedBox(width: 8)
+          else
+            IconButton(
+              tooltip: searchTransactions,
+              icon: const Icon(Icons.search),
+              onPressed: () => setState(() => _isSearching = true),
+            ),
           Container(
             decoration: BoxDecoration(
               shape: BoxShape.circle,
               color: unbalanced
                 ? Colors.green
-                : Theme.of(context).colorScheme.surface),
+                : colors.surface),
             child: IconButton(
               splashRadius: 25,
               onPressed: () => cubit.showPayoffDialog(),
@@ -121,39 +177,64 @@ class DetailView extends StatelessWidget {
   Widget body(BuildContext context) {
     final cubit = context.read<DetailViewCubit>();
 
+    final themeMode = widget.themeMode;
     bool isDarkTheme = themeMode == ThemeMode.system
       ? MediaQuery.of(context).platformBrightness == Brightness.dark
       : themeMode == ThemeMode.dark;
     //double imageRadius = window.viewPadding.top - AppBar().preferredSize.height - MediaQuery.of(context).viewPadding.top;
+    final imageHeader = LayoutBuilder(
+      builder: (context, constraints) {
+        final width = MediaQuery.sizeOf(context).width;
+        final normalHeight = width / 2.2;
+        final imageHeight = _isSearching
+            ? math.min(normalHeight, constraints.maxHeight)
+            : normalHeight;
+        return BlocBuilder<DetailViewCubit, DetailViewState>(
+          buildWhen: (previous, current) =>
+              current.runtimeType != previous.runtimeType ||
+              current.item.image != previous.item.image ||
+              current is DetailViewEditMode,
+          builder: (context, state) {
+            final image = state.item.image;
+            return ClipRRect(
+              borderRadius: const BorderRadius.vertical(
+                bottom: Radius.circular(25),
+              ),
+              child: state is DetailViewEditMode
+                  ? ImageSelection(
+                      themeMode: themeMode,
+                      state: state,
+                      context: context,
+                      onImageSelected: (croppedImage) =>
+                          cubit.changeImage(croppedImage),
+                    )
+                  : image == null
+                      ? Container(
+                          color: isDarkTheme ? Colors.white24 : Colors.black26,
+                          width: width,
+                          height: imageHeight,
+                          child: Icon(
+                            Icons.image_not_supported,
+                            size: math.min(100.0, imageHeight),
+                            color: const Color.fromARGB(179, 128, 8, 8),
+                          ),
+                        )
+                      : Image.memory(
+                          image,
+                          width: width,
+                          height: imageHeight,
+                          fit: imageHeight < normalHeight
+                              ? BoxFit.cover
+                              : BoxFit.fill,
+                        ),
+            );
+          },
+        );
+      },
+    );
     return Column(
       children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.center, 
-          children: [
-            BlocBuilder<DetailViewCubit, DetailViewState>(
-              buildWhen: (previous, current) => 
-                current.runtimeType != previous.runtimeType || current.item.image != previous.item.image || current.runtimeType == DetailViewEditMode,
-              builder: (context, state) => ClipRRect(
-                borderRadius:
-                  const BorderRadius.vertical(bottom: Radius.circular(25)),
-                child: state is DetailViewEditMode
-                  ? ImageSelection(themeMode: themeMode, state: state, context: context, onImageSelected: (croppedImage) => cubit.changeImage(croppedImage))
-                  : state.item.image == null
-                    ? Container(
-                      color: isDarkTheme ? Colors.white24 : Colors.black26,
-                      width: MediaQuery.of(context).size.width,
-                      height: MediaQuery.of(context).size.width / 2.2,
-                      child: Icon(Icons.image_not_supported, size: 100, color: const Color.fromARGB(179, 128, 8, 8)))
-                    : Image.memory(state.item.image!,
-                        width: MediaQuery.of(context).size.width,
-                        height: MediaQuery.of(context).size.width / 2.2,
-                        fit: BoxFit.fill
-                      ),
-              ),
-            ),
-            const Spacer(),
-          ]
-        ),
+        if (_isSearching) Flexible(child: imageHeader) else imageHeader,
         BlocConsumer<DetailViewCubit, DetailViewState>(
           bloc: cubit,
           listenWhen: (_, current) => current is DetailViewListener,
@@ -193,14 +274,17 @@ class DetailView extends StatelessWidget {
               state = state as DetailViewLoaded;
 
               return Expanded(
+                  flex: _isSearching ? 2 : 1,
                   child: Column(
                 children: [
                   const Spacer(),
                   DetailviewMemberBar(),
                   const Spacer(flex: 2,),
-                  payoffButton(state.unbalanced, context),
+                  transactionHeader(state.unbalanced, context),
                   const Spacer(),
                   TransactionList(
+                    key: ValueKey(_transactionQuery),
+                    query: _transactionQuery,
                     item: state.item, 
                     showPieChart: state.showPieChart, 
                     context: context),

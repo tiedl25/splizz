@@ -18,6 +18,7 @@ class TransactionList extends StatelessWidget {
     required this.item,
     required this.showPieChart,
     required this.context,
+    this.query = '',
   });
 
   final List<ExpansibleController> exController = [];
@@ -25,6 +26,7 @@ class TransactionList extends StatelessWidget {
   final Item item;
   final bool showPieChart;
   final BuildContext context;
+  final String query;
 
 
   void showTransactionEditDialog(Item item, Transaction transaction, BuildContext context) async {
@@ -51,7 +53,10 @@ class TransactionList extends StatelessWidget {
   Widget build(BuildContext context) {
     final cubit = context.read<DetailViewCubit>();
 
-    List<Transaction> transactions = item.history.where((t) => t.payoffId == null).toList();
+    final transactions = item.history.where((transaction) {
+      return transaction.payoffId == null &&
+          (query.isEmpty || transaction.description.toLowerCase().contains(query));
+    }).toList();
 
     return Expanded(
       flex: 50,
@@ -70,12 +75,16 @@ class TransactionList extends StatelessWidget {
                     physics: const BouncingScrollPhysics(
                         parent: AlwaysScrollableScrollPhysics()),
                     padding: EdgeInsets.symmetric(
-                        vertical: MediaQuery.of(context).size.height / 4),
+                        vertical: query.isEmpty
+                            ? MediaQuery.sizeOf(context).height / 4
+                            : 24),
                     children: [
                         Center(
                           child: Text(
-                            noTransactionsInList,
-                            style: TextStyle(fontSize: 20),
+                            query.isEmpty
+                                ? noTransactionsInList
+                                : noMatchingTransactions,
+                            style: const TextStyle(fontSize: 20),
                           ),
                         ),
                       ])
@@ -88,7 +97,7 @@ class TransactionList extends StatelessWidget {
                     itemBuilder: (context, i) {
                       Transaction transaction = transactions[transactions.length - 1 - i];
 
-                      if (exController.length < transactions.length) {
+                      while (exController.length <= i) {
                         exController.add(ExpansibleController());
                       }
 
