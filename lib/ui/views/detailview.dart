@@ -31,6 +31,30 @@ class _DetailViewState extends State<DetailView> {
   bool _isSearching = false;
   String _transactionQuery = '';
 
+  var _transactionControllers = TransactionListControllers();
+
+  @override
+  void dispose() {
+    _transactionControllers.dispose();
+    super.dispose();
+  }
+
+  void _updateTransactionSearch({required bool isSearching, String query = ''}) {
+    if (_isSearching == isSearching && _transactionQuery == query) return;
+
+    final previousControllers = _transactionControllers;
+    setState(() {
+      _isSearching = isSearching;
+      _transactionQuery = query;
+      _transactionControllers = TransactionListControllers();
+    });
+
+    // Dispose after the rows using the previous controllers have unmounted.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      previousControllers.dispose();
+    });
+  }
+
   // Show Dialog Methods
 
   void showTransactionDialog(state, BuildContext context) async {
@@ -135,15 +159,14 @@ class _DetailViewState extends State<DetailView> {
                         tooltip: closeTransactionSearch,
                         icon: const Icon(Icons.close, size: 20),
                         color: colors.onSurfaceVariant,
-                        onPressed: () => setState(() {
-                          _isSearching = false;
-                          _transactionQuery = '';
-                        }),
+                        onPressed: () =>
+                            _updateTransactionSearch(isSearching: false),
                       ),
                     ),
-                    onChanged: (value) => setState(() {
-                      _transactionQuery = value.trim().toLowerCase();
-                    }),
+                    onChanged: (value) => _updateTransactionSearch(
+                      isSearching: true,
+                      query: value.trim().toLowerCase(),
+                    ),
                   )
                 : const Text(transactions, style: TextStyle(fontSize: 30)),
           ),
@@ -153,7 +176,7 @@ class _DetailViewState extends State<DetailView> {
             IconButton(
               tooltip: searchTransactions,
               icon: const Icon(Icons.search),
-              onPressed: () => setState(() => _isSearching = true),
+              onPressed: () => _updateTransactionSearch(isSearching: true),
             ),
           Container(
             decoration: BoxDecoration(
@@ -282,8 +305,8 @@ class _DetailViewState extends State<DetailView> {
                       key: ValueKey((_isSearching, _transactionQuery)),
                       isSearching: _isSearching,
                       query: _transactionQuery,
+                      expansionControllers: _transactionControllers,
                       item: state.item,
-                      showPieChart: state.showPieChart,
                       context: context,
                     ),
                   ],

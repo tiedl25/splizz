@@ -12,26 +12,67 @@ import 'package:splizz/ui/widgets/dismissTile.dart';
 import 'package:splizz/ui/widgets/transactionMemberBar.dart';
 import 'package:splizz/ui/widgets/transactionPieChart.dart';
 
+class TransactionTileController extends ExpansibleController {
+  final _showPieChart = ValueNotifier<bool?>(null);
+
+  @override
+  void collapse() {
+    super.collapse();
+    _showPieChart.value = null;
+  }
+
+  @override
+  void dispose() {
+    _showPieChart.dispose();
+    super.dispose();
+  }
+}
+
+class TransactionListControllers {
+  final _transactions = <String, TransactionTileController>{};
+  final _payoffs = <(String, bool), ExpansibleController>{};
+
+  TransactionTileController transaction(String id) =>
+      _transactions.putIfAbsent(id, TransactionTileController.new);
+
+  ExpansibleController payoff(String id, {required bool initiallyExpanded}) =>
+      _payoffs.putIfAbsent((id, initiallyExpanded), () {
+        final controller = ExpansibleController();
+        if (initiallyExpanded) controller.expand();
+        return controller;
+      });
+
+  Iterable<TransactionTileController> get transactions => _transactions.values;
+
+  void dispose() {
+    for (final controller in _transactions.values) {
+      controller.dispose();
+    }
+    for (final controller in _payoffs.values) {
+      controller.dispose();
+    }
+  }
+}
+
 class TransactionList extends StatelessWidget {
-  TransactionList({
+  const TransactionList({
     super.key,
     required this.item,
-    required this.showPieChart,
     required this.context,
+    required this.expansionControllers,
     this.isSearching = false,
     this.query = '',
   });
 
-  final List<ExpansibleController> exController = [];
-  final List<dynamic> payoffExController = [];
   final Item item;
-  final bool showPieChart;
   final BuildContext context;
+  final TransactionListControllers expansionControllers;
   final bool isSearching;
   final String query;
 
   bool _matchesQuery(Transaction transaction) =>
-      query.isEmpty || transaction.description.toLowerCase().contains(query);
+      query.isEmpty ||
+      transaction.description.toLowerCase().contains(query);
 
   bool _isPayoff(Transaction transaction) =>
       transaction.description == 'payoff' && transaction.memberId == null;
@@ -59,18 +100,14 @@ class TransactionList extends StatelessWidget {
   Widget _transactionRow(
     BuildContext context,
     Transaction transaction,
-    List<ExpansibleController> controllers,
-    int index,
   ) {
     final row = TransactionTile(
-      exController: controllers,
-      payoffExController: payoffExController,
+      controller: expansionControllers.transaction(transaction.id),
+      groupControllers: expansionControllers.transactions,
       item: item,
       transaction: transaction,
-      showPieChart: showPieChart,
       context: context,
       onPressed: () => showTransactionEditDialog(item, transaction, context),
-      i: index,
     );
 
     if (transaction.deleted) {
@@ -105,7 +142,7 @@ class TransactionList extends StatelessWidget {
       }
     }
 
-    final transactions = item.history.where((transaction) {
+    final transactions = item.history.reversed.where((transaction) {
       return transaction.payoffId == null &&
           (_matchesQuery(transaction) ||
               (_isPayoff(transaction) &&
@@ -149,37 +186,34 @@ class TransactionList extends StatelessWidget {
                     shrinkWrap: false,
                     itemCount: transactions.length,
                     itemBuilder: (context, i) {
-                      Transaction transaction = transactions[transactions.length - 1 - i];
+                      final transaction = transactions[i];
 
                       if (_isPayoff(transaction)) {
                         if (isSearching) {
-                          final matches =
-                              payoffMatches[transaction.id] ?? const <Transaction>[];
+                          final matches = payoffMatches[transaction.id] ??
+                              const <Transaction>[];
                           final initiallyExpanded =
                               query.isNotEmpty && matches.isNotEmpty;
-                          final controllers = [
-                            for (final _ in matches) ExpansibleController(),
-                          ];
                           return _SearchPayoffTile(
                             key: ValueKey((transaction.id, initiallyExpanded)),
                             payoff: transaction,
-                            initiallyExpanded: initiallyExpanded,
+                            controller: expansionControllers.payoff(
+                              transaction.id,
+                              initiallyExpanded: initiallyExpanded,
+                            ),
                             emptyMessage: query.isEmpty
                                 ? noTransactionsInList
                                 : noMatchingTransactions,
                             rows: [
-                              for (final (index, match) in matches.indexed)
-                                _transactionRow(context, match, controllers, index),
+                              for (final match in matches)
+                                _transactionRow(context, match),
                             ],
                           );
                         }
                         return PayoffTile(transaction: transaction);
                       }
 
-                      while (exController.length <= i) {
-                        exController.add(ExpansibleController());
-                      }
-                      return _transactionRow(context, transaction, exController, i);
+                      return _transactionRow(context, transaction);
                     },
                   ),
           )),
@@ -187,50 +221,31 @@ class TransactionList extends StatelessWidget {
   }
 }
 
-class _SearchPayoffTile extends StatefulWidget {
+class _SearchPayoffTile extends StatelessWidget {
   const _SearchPayoffTile({
     super.key,
     required this.payoff,
-    required this.initiallyExpanded,
+    required this.controller,
     required this.emptyMessage,
     required this.rows,
   });
 
   final Transaction payoff;
-  final bool initiallyExpanded;
+  final ExpansibleController controller;
   final String emptyMessage;
   final List<Widget> rows;
 
   @override
-  State<_SearchPayoffTile> createState() => _SearchPayoffTileState();
-}
-
-class _SearchPayoffTileState extends State<_SearchPayoffTile> {
-  final _controller = ExpansibleController();
-
-  @override
-  void initState() {
-    super.initState();
-    if (widget.initiallyExpanded) _controller.expand();
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
     return Expansible(
-      controller: _controller,
+      controller: controller,
       maintainState: false,
       headerBuilder: (context, animation) => Semantics(
-        expanded: _controller.isExpanded,
+        expanded: controller.isExpanded,
         child: PayoffTile(
-          transaction: widget.payoff,
-          onTap: _controller.toggle,
-          trailingIcon: _controller.isExpanded
+          transaction: payoff,
+          onTap: controller.toggle,
+          trailingIcon: controller.isExpanded
               ? Icons.keyboard_arrow_up
               : Icons.keyboard_arrow_down,
         ),
@@ -238,7 +253,7 @@ class _SearchPayoffTileState extends State<_SearchPayoffTile> {
       expansibleBuilder: (context, header, body, animation) => DecoratedBox(
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(20),
-          color: _controller.isExpanded
+          color: controller.isExpanded
               ? Theme.of(context).colorScheme.surfaceContainerHigh
               : null,
         ),
@@ -250,9 +265,9 @@ class _SearchPayoffTileState extends State<_SearchPayoffTile> {
       bodyBuilder: (context, animation) => Padding(
         padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
         child: Column(
-          children: widget.rows.isEmpty
-              ? [ListTile(dense: true, title: Text(widget.emptyMessage))]
-              : widget.rows,
+          children: rows.isEmpty
+              ? [ListTile(dense: true, title: Text(emptyMessage))]
+              : rows,
         ),
       ),
     );
@@ -266,17 +281,15 @@ class PayoffExpansionListTile extends StatelessWidget {
     required this.exController,
     required this.item,
     required this.payoff,
-    required this.showPieChart,
     required this.index,
     required this.context,
     required this.onEditPressed,
   });
 
-  final List<dynamic> payoffExController;
+  final List<List<TransactionTileController>> payoffExController;
   final List<ExpansibleController> exController;
   final Item item;
   final Transaction payoff;
-  final bool showPieChart;
   final dynamic index;
   final BuildContext context;
   final VoidCallback onEditPressed;
@@ -305,7 +318,7 @@ class PayoffExpansionListTile extends StatelessWidget {
 
     final transactions = item.history.where((Transaction e) => e.payoffId == payoff.id).toList();
 
-    if (payoffExController.length < transactions.length) {
+    while (payoffExController.length <= index) {
       payoffExController.add([]);
     }
 
@@ -360,23 +373,20 @@ class PayoffExpansionListTile extends StatelessWidget {
               shrinkWrap: true,
               itemCount: transactions.length,
               itemBuilder: (context, i) {
-                if (payoffExController[index].length < transactions.length) {
-                  payoffExController[index].add(ExpansibleController());
+                while (payoffExController[index].length <= i) {
+                  payoffExController[index].add(TransactionTileController());
                 }
         
                 Transaction transaction = transactions[transactions.length - 1 - i];
                 return Container(
                   margin: EdgeInsets.only(bottom: i != transactions.length - 1 ? 5 : 0, left: 0, right: 0),
                   child: TransactionTile(
-                    exController: exController, 
-                    payoffExController: payoffExController, 
+                    controller: payoffExController[index][i],
+                    groupControllers: payoffExController[index],
                     item: item,
                     transaction: transaction, 
-                    showPieChart: showPieChart,
                     context: context, 
-                    onPressed: onEditPressed, 
-                    i: index, 
-                    j: i
+                    onPressed: onEditPressed,
                   ),
                 );
               },
@@ -391,37 +401,46 @@ class PayoffExpansionListTile extends StatelessWidget {
 class TransactionTile extends StatelessWidget {
   const TransactionTile({
     super.key,
-    required this.exController,
-    required this.payoffExController,
+    required this.controller,
+    required this.groupControllers,
     required this.item,
     required this.transaction,
-    required this.showPieChart,
     required this.context,
     required this.onPressed,
-    required this.i,
-    this.j,
   });
 
-  final List<ExpansibleController> exController;
-  final List<dynamic> payoffExController;
+  final TransactionTileController controller;
+  final Iterable<ExpansibleController> groupControllers;
   final Item item;
   final Transaction transaction;
-  final bool showPieChart;
   final BuildContext context;
   final VoidCallback onPressed;
-  final int i;
-  final int? j;
 
   @override
   Widget build(BuildContext context) {
-    final cubit = context.read<DetailViewCubit>();
+    final shares = transaction.operations.skip(1);
+    final hasUnequalShares =
+        shares.map((share) => share.value.abs().toStringAsFixed(2)).toSet().length > 1;
 
+    return ValueListenableBuilder<bool?>(
+      valueListenable: controller._showPieChart,
+      builder: (context, selection, _) => _buildTile(
+        context,
+        showPieChart: selection ?? hasUnequalShares,
+        canShowPieChart: shares.isNotEmpty,
+      ),
+    );
+  }
+
+  Widget _buildTile(
+    BuildContext context, {
+    required bool showPieChart,
+    required bool canShowPieChart,
+  }) {
     Color color = Color(item.members.firstWhere((m) => m.id == transaction.memberId).color);
     Color textColor = color.computeLuminance() > 0.2 ? Colors.black : Colors.white;
 
     List<Member> members = item.members.where((m) => transaction.operations.any((e) => e.memberId == m.id)).toList();
-
-    ExpansibleController exco = j == null ? exController[i] : payoffExController[i][j];
 
     return Container(
       clipBehavior: Clip.hardEdge,
@@ -437,8 +456,14 @@ class TransactionTile extends StatelessWidget {
         borderRadius: const BorderRadius.all(Radius.circular(20))),
       child: ExpansionTile(
         maintainState: true,
-        controller: exco,
-        onExpansionChanged: (value) => exco.isExpanded ? (j == null ? exController : payoffExController[i]).where((e) => e != exco).forEach((e) => e.collapse()) : cubit.togglePieChart(showPieChart: false),
+        controller: controller,
+        onExpansionChanged: (expanded) {
+          if (expanded) {
+            for (final other in groupControllers) {
+              if (other != controller && other.isExpanded) other.collapse();
+            }
+          }
+        },
         expandedAlignment: Alignment.centerLeft,
         shape: const Border(),
         collapsedIconColor: textColor,
@@ -492,7 +517,9 @@ class TransactionTile extends StatelessWidget {
               mainAxisAlignment: MainAxisAlignment.spaceAround,
               children: [
                 IconButton(
-                  onPressed: () => cubit.togglePieChart(),
+                  onPressed: canShowPieChart
+                      ? () => controller._showPieChart.value = !showPieChart
+                      : null,
                   icon: Icon(
                     Icons.pie_chart,
                     color: textColor
