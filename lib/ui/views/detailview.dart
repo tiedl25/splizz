@@ -174,67 +174,64 @@ class _DetailViewState extends State<DetailView> {
     );
   }
 
-  Widget body(BuildContext context) {
+  Widget body(BuildContext context, double availableHeight) {
     final cubit = context.read<DetailViewCubit>();
 
     final themeMode = widget.themeMode;
     bool isDarkTheme = themeMode == ThemeMode.system
       ? MediaQuery.of(context).platformBrightness == Brightness.dark
       : themeMode == ThemeMode.dark;
-    //double imageRadius = window.viewPadding.top - AppBar().preferredSize.height - MediaQuery.of(context).viewPadding.top;
-    final imageHeader = LayoutBuilder(
-      builder: (context, constraints) {
-        final width = MediaQuery.sizeOf(context).width;
-        final normalHeight = width / 2.2;
-        final imageHeight = _isSearching
-            ? math.min(normalHeight, constraints.maxHeight)
-            : normalHeight;
-        return BlocBuilder<DetailViewCubit, DetailViewState>(
-          buildWhen: (previous, current) =>
-              current.runtimeType != previous.runtimeType ||
-              current.item.image != previous.item.image ||
-              current is DetailViewEditMode,
-          builder: (context, state) {
-            final image = state.item.image;
-            return ClipRRect(
-              borderRadius: const BorderRadius.vertical(
-                bottom: Radius.circular(25),
-              ),
-              child: state is DetailViewEditMode
-                  ? ImageSelection(
-                      themeMode: themeMode,
-                      state: state,
-                      context: context,
-                      onImageSelected: (croppedImage) =>
-                          cubit.changeImage(croppedImage),
+    final width = MediaQuery.sizeOf(context).width;
+    final normalHeight = width / 2.2;
+    const spaceBelowImage = 180.0;
+    final imageHeight = math.min(
+      normalHeight,
+      math.max(0.0, availableHeight - spaceBelowImage),
+    );
+    final imageHeader = BlocBuilder<DetailViewCubit, DetailViewState>(
+      buildWhen: (previous, current) =>
+          current.runtimeType != previous.runtimeType ||
+          current.item.image != previous.item.image ||
+          current is DetailViewEditMode,
+      builder: (context, state) {
+        final image = state.item.image;
+        return ClipRRect(
+          borderRadius: const BorderRadius.vertical(
+            bottom: Radius.circular(25),
+          ),
+          child: state is DetailViewEditMode
+              ? ImageSelection(
+                  themeMode: themeMode,
+                  state: state,
+                  context: context,
+                  onImageSelected: (croppedImage) =>
+                      cubit.changeImage(croppedImage),
+                )
+              : image == null
+                  ? Container(
+                      color: isDarkTheme ? Colors.white24 : Colors.black26,
+                      width: width,
+                      height: imageHeight,
+                      child: Icon(
+                        Icons.image_not_supported,
+                        size: math.min(100.0, imageHeight),
+                        color: const Color.fromARGB(179, 128, 8, 8),
+                      ),
                     )
-                  : image == null
-                      ? Container(
-                          color: isDarkTheme ? Colors.white24 : Colors.black26,
-                          width: width,
-                          height: imageHeight,
-                          child: Icon(
-                            Icons.image_not_supported,
-                            size: math.min(100.0, imageHeight),
-                            color: const Color.fromARGB(179, 128, 8, 8),
-                          ),
-                        )
-                      : Image.memory(
-                          image,
-                          width: width,
-                          height: imageHeight,
-                          fit: imageHeight < normalHeight
-                              ? BoxFit.cover
-                              : BoxFit.fill,
-                        ),
-            );
-          },
+                  : Image.memory(
+                      image,
+                      width: width,
+                      height: imageHeight,
+                      fit: imageHeight < normalHeight
+                          ? BoxFit.cover
+                          : BoxFit.fill,
+                    ),
         );
       },
     );
     return Column(
       children: [
-        if (_isSearching) Flexible(child: imageHeader) else imageHeader,
+        imageHeader,
         BlocConsumer<DetailViewCubit, DetailViewState>(
           bloc: cubit,
           listenWhen: (_, current) => current is DetailViewListener,
@@ -274,22 +271,24 @@ class _DetailViewState extends State<DetailView> {
               state = state as DetailViewLoaded;
 
               return Expanded(
-                  flex: _isSearching ? 2 : 1,
-                  child: Column(
-                children: [
-                  const Spacer(),
-                  DetailviewMemberBar(),
-                  const Spacer(flex: 2,),
-                  transactionHeader(state.unbalanced, context),
-                  const Spacer(),
-                  TransactionList(
-                    key: ValueKey(_transactionQuery),
-                    query: _transactionQuery,
-                    item: state.item, 
-                    showPieChart: state.showPieChart, 
-                    context: context),
-                ],
-              ));
+                child: Column(
+                  children: [
+                    const SizedBox(height: 8),
+                    DetailviewMemberBar(),
+                    const SizedBox(height: 16),
+                    transactionHeader(state.unbalanced, context),
+                    const SizedBox(height: 8),
+                    TransactionList(
+                      key: ValueKey((_isSearching, _transactionQuery)),
+                      isSearching: _isSearching,
+                      query: _transactionQuery,
+                      item: state.item,
+                      showPieChart: state.showPieChart,
+                      context: context,
+                    ),
+                  ],
+                ),
+              );
             } else {
               return const Center();
             }
@@ -346,7 +345,10 @@ class _DetailViewState extends State<DetailView> {
                   )
             ],
           ),
-          body: body(context),
+          body: LayoutBuilder(
+            builder: (context, constraints) =>
+                body(context, constraints.maxHeight),
+          ),
           floatingActionButton: state.runtimeType == DetailViewEditMode ? null : AppConfig.isDebug
             ? SpeedDial(
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.all(Radius.circular(20))),

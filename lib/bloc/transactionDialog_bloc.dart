@@ -415,9 +415,12 @@ class TransactionDialogCubit extends Cubit<TransactionDialogState> {
     //newState.item.members.firstWhere((member) => member.id == transactionOperation.memberId).addTransaction(newState.transaction);
     
     // Update the involved operations
+    final affectsCurrentBalance = newState.transaction.payoffId == null;
     List<Operation> toBeDeleted = newState.transaction.operations.where((op) => !newState.involvedMembers.any((m) => m['id'] == op.memberId)).toList();
     List<Operation> toBeAdded = newState.involvedMembers.where((m) => !newState.transaction.operations.any((op) => op.memberId == m['id'])).map<Operation>((m) {
-      newState.item.members.firstWhere((member) => member.id == m['id']).add(-m['balance']);
+      if (affectsCurrentBalance) {
+        newState.item.members.firstWhere((member) => member.id == m['id']).add(-m['balance']);
+      }
       return Operation(
         memberId: m['id'],
         value: -m['balance'],
@@ -427,9 +430,11 @@ class TransactionDialogCubit extends Cubit<TransactionDialogState> {
     }).toList();
     List<Operation> nothingToDo = newState.transaction.operations.where((op) => newState.involvedMembers.any((m) => m['id'] == op.memberId && m['balance'] == op.value) as bool).toList();
     List toBeUpdated = newState.transaction.operations.where((op) => newState.involvedMembers.any((m) => m['id'] == op.memberId && m['balance'] != op.value) as bool).map((op) {
-      newState.item.members.firstWhere((member) => member.id == op.memberId).add(-op.value);
+      final previousValue = op.value;
       op.value = -newState.involvedMembers.firstWhere((m) => m['id'] == op.memberId)['balance'];
-      newState.item.members.firstWhere((member) => member.id == op.memberId).add(op.value);
+      if (affectsCurrentBalance) {
+        newState.item.members.firstWhere((member) => member.id == op.memberId).add(op.value - previousValue);
+      }
       return op;
     }).toList();
     

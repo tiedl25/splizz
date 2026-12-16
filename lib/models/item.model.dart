@@ -67,6 +67,8 @@ class Item{
     //members[memberMap[t.memberId]!].deleteTransaction(t, balance: false);
     history.firstWhere((e) => e.id == t.id).delete();
 
+    if (t.payoffId != null) return;
+
     for(Operation o in t.operations){
       //int mId = memberMap[o.memberId]!;
       int mId = members.indexWhere((element) => element.id == o.memberId);

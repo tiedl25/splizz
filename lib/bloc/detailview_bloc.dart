@@ -122,7 +122,10 @@ class DetailViewCubit extends Cubit<DetailViewState> {
       DatabaseHelper.instance.deleteTransaction(transaction);
     } else {
       newState.item.deleteTransaction(transaction);
-      DatabaseHelper.instance.updateTransaction(transaction);
+      final deletedTransaction = newState.item.history.firstWhere(
+        (entry) => entry.id == transaction.id,
+      );
+      DatabaseHelper.instance.updateTransaction(deletedTransaction);
     }
     
     newState.unbalanced = checkBalances(newState.item.members);

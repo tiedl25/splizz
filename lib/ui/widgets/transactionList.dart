@@ -18,6 +18,7 @@ class TransactionList extends StatelessWidget {
     required this.item,
     required this.showPieChart,
     required this.context,
+    this.isSearching = false,
     this.query = '',
   });
 
@@ -26,8 +27,14 @@ class TransactionList extends StatelessWidget {
   final Item item;
   final bool showPieChart;
   final BuildContext context;
+  final bool isSearching;
   final String query;
 
+  bool _matchesQuery(Transaction transaction) =>
+      query.isEmpty || transaction.description.toLowerCase().contains(query);
+
+  bool _isPayoff(Transaction transaction) =>
+      transaction.description == 'payoff' && transaction.memberId == null;
 
   void showTransactionEditDialog(Item item, Transaction transaction, BuildContext context) async {
     final cubit = context.read<DetailViewCubit>();
@@ -49,13 +56,60 @@ class TransactionList extends StatelessWidget {
     );
   }
 
+  Widget _transactionRow(
+    BuildContext context,
+    Transaction transaction,
+    List<ExpansibleController> controllers,
+    int index,
+  ) {
+    final row = TransactionTile(
+      exController: controllers,
+      payoffExController: payoffExController,
+      item: item,
+      transaction: transaction,
+      showPieChart: showPieChart,
+      context: context,
+      onPressed: () => showTransactionEditDialog(item, transaction, context),
+      i: index,
+    );
+
+    if (transaction.deleted) {
+      return Container(
+        key: ValueKey(transaction.id),
+        margin: const EdgeInsets.only(bottom: 5),
+        child: row,
+      );
+    }
+
+    return DismissTile(
+      key: ValueKey(transaction.id),
+      id: transaction.id,
+      context: context,
+      onPressed: () =>
+          context.read<DetailViewCubit>().deleteTransaction(transaction),
+      child: row,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final cubit = context.read<DetailViewCubit>();
 
+    final payoffMatches = <String, List<Transaction>>{};
+    if (isSearching) {
+      for (final transaction in item.history.reversed) {
+        final payoffId = transaction.payoffId;
+        if (payoffId != null && _matchesQuery(transaction)) {
+          payoffMatches.putIfAbsent(payoffId, () => []).add(transaction);
+        }
+      }
+    }
+
     final transactions = item.history.where((transaction) {
       return transaction.payoffId == null &&
-          (query.isEmpty || transaction.description.toLowerCase().contains(query));
+          (_matchesQuery(transaction) ||
+              (_isPayoff(transaction) &&
+                  payoffMatches.containsKey(transaction.id)));
     }).toList();
 
     return Expanded(
@@ -97,46 +151,110 @@ class TransactionList extends StatelessWidget {
                     itemBuilder: (context, i) {
                       Transaction transaction = transactions[transactions.length - 1 - i];
 
+                      if (_isPayoff(transaction)) {
+                        if (isSearching) {
+                          final matches =
+                              payoffMatches[transaction.id] ?? const <Transaction>[];
+                          final initiallyExpanded =
+                              query.isNotEmpty && matches.isNotEmpty;
+                          final controllers = [
+                            for (final _ in matches) ExpansibleController(),
+                          ];
+                          return _SearchPayoffTile(
+                            key: ValueKey((transaction.id, initiallyExpanded)),
+                            payoff: transaction,
+                            initiallyExpanded: initiallyExpanded,
+                            emptyMessage: query.isEmpty
+                                ? noTransactionsInList
+                                : noMatchingTransactions,
+                            rows: [
+                              for (final (index, match) in matches.indexed)
+                                _transactionRow(context, match, controllers, index),
+                            ],
+                          );
+                        }
+                        return PayoffTile(transaction: transaction);
+                      }
+
                       while (exController.length <= i) {
                         exController.add(ExpansibleController());
                       }
-
-                      if (transaction.description == 'payoff' && transaction.memberId == null) {
-                        return PayoffTile(transaction: transaction, context: context);
-                      } else {
-                        return transaction.deleted
-                            ? Container(
-                                margin: const EdgeInsets.only(bottom: 5),
-                                child: TransactionTile(
-                                  exController: exController, 
-                                  payoffExController: payoffExController, 
-                                  item: item, 
-                                  transaction: transaction, 
-                                  showPieChart: showPieChart,
-                                  context: context, 
-                                  onPressed: () => showTransactionEditDialog(item, transaction, context), 
-                                  i: i
-                                ),
-                              )
-                            : DismissTile(
-                              id: transaction.id, 
-                              context: context, 
-                              child: TransactionTile(
-                                exController: exController, 
-                                payoffExController: payoffExController, 
-                                item: item, 
-                                transaction: transaction, 
-                                showPieChart: showPieChart,
-                                context: context, 
-                                onPressed: () => showTransactionEditDialog(item, transaction, context), 
-                                i: i
-                              ), 
-                              onPressed: () => cubit.deleteTransaction(transaction)
-                            );
-                      }
+                      return _transactionRow(context, transaction, exController, i);
                     },
                   ),
           )),
+    );
+  }
+}
+
+class _SearchPayoffTile extends StatefulWidget {
+  const _SearchPayoffTile({
+    super.key,
+    required this.payoff,
+    required this.initiallyExpanded,
+    required this.emptyMessage,
+    required this.rows,
+  });
+
+  final Transaction payoff;
+  final bool initiallyExpanded;
+  final String emptyMessage;
+  final List<Widget> rows;
+
+  @override
+  State<_SearchPayoffTile> createState() => _SearchPayoffTileState();
+}
+
+class _SearchPayoffTileState extends State<_SearchPayoffTile> {
+  final _controller = ExpansibleController();
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.initiallyExpanded) _controller.expand();
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Expansible(
+      controller: _controller,
+      maintainState: false,
+      headerBuilder: (context, animation) => Semantics(
+        expanded: _controller.isExpanded,
+        child: PayoffTile(
+          transaction: widget.payoff,
+          onTap: _controller.toggle,
+          trailingIcon: _controller.isExpanded
+              ? Icons.keyboard_arrow_up
+              : Icons.keyboard_arrow_down,
+        ),
+      ),
+      expansibleBuilder: (context, header, body, animation) => DecoratedBox(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(20),
+          color: _controller.isExpanded
+              ? Theme.of(context).colorScheme.surfaceContainerHigh
+              : null,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [header, body],
+        ),
+      ),
+      bodyBuilder: (context, animation) => Padding(
+        padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+        child: Column(
+          children: widget.rows.isEmpty
+              ? [ListTile(dense: true, title: Text(widget.emptyMessage))]
+              : widget.rows,
+        ),
+      ),
     );
   }
 }
@@ -401,44 +519,42 @@ class PayoffTile extends StatelessWidget {
   const PayoffTile({
     super.key,
     required this.transaction,
-    required this.context,
+    this.onTap,
+    this.trailingIcon,
   });
 
-  final dynamic transaction;
-  final BuildContext context;
+  final Transaction transaction;
+  final VoidCallback? onTap;
+  final IconData? trailingIcon;
 
   @override
   Widget build(BuildContext context) {
-    final cubit = context.read<DetailViewCubit>();
-
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTap: () => cubit.showPastPayoffDialog(transaction.id),
-      child: Container(
-        decoration: BoxDecoration(
-          //color: const Color.fromARGB(255, 64, 64, 88),
-          borderRadius: BorderRadius.all(Radius.circular(25)),
-        ),
-        margin: const EdgeInsets.only(bottom: 5),
-        padding: const EdgeInsets.fromLTRB(15, 7, 15, 7),
+      onTap: onTap ??
+          () => context.read<DetailViewCubit>().showPastPayoffDialog(transaction.id),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(15, 7, 15, 12),
         child: Row(
-          mainAxisAlignment:
-              MainAxisAlignment.spaceBetween,
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Text(payoffDialogTitle),
+            const Text(payoffDialogTitle),
             Row(
               children: [
                 Text(transaction.formatDate()),
                 const SizedBox(width: 15),
-                Transform.rotate(
-                angle: 45 * 3.14159 / 180, // 45 degrees in radians
-                child: Icon(Icons.unfold_more),
-                )
+                if (trailingIcon != null)
+                  Icon(trailingIcon)
+                else
+                  Transform.rotate(
+                    angle: 45 * 3.14159 / 180,
+                    child: const Icon(Icons.unfold_more),
+                  ),
               ],
-            )
+            ),
           ],
         ),
-      )
+      ),
     );
   }
 }
