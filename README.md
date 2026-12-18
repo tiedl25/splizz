@@ -163,6 +163,23 @@ Pass the emulator ID reported by `flutter devices`. The same command runs on a C
 runner with a booted emulator and the Flutter and Android SDKs. The suite inserts
 its own gallery image and removes it when the run finishes.
 
+The signed-in Android journey is opt-in. With the disposable dev accounts
+exported as described below, run:
+
+```sh
+bash tool/test_android_staging.sh emulator-5554
+```
+
+The runner creates a dev-only group and a reusable invitation, opens the link
+through Android, and verifies that the owner can see the member's expense after
+sync. It removes the fixture on exit. The test receives credentials through a
+temporary loopback connection, and the APK contains only the bridge token.
+
+The Flutter suite also compares screenshots of the expanded expense editor,
+the photo-less group editor, and the share dialog at 360 logical pixels wide
+and 140% text size. Review intentional visual changes before updating them with
+`flutter test --update-goldens test/offline_app_test.dart --plain-name 'visual checkpoint'`.
+
 ## Live dev-backend test
 
 This opt-in suite uses the existing Supabase and PowerSync debug settings in
