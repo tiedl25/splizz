@@ -25,15 +25,18 @@ class DetailViewCubit extends Cubit<DetailViewState> {
     }
 
   fetchData() async {
+    final item = await DatabaseHelper.instance.getItem(state.item.id);
+    item.owner = await DatabaseHelper.instance.canEditItem(item.id);
     final newState = DetailViewLoaded(
-      item: await DatabaseHelper.instance.getItem(state.item.id),
-      unbalanced: checkBalances(state.item.members)
+      item: item,
+      unbalanced: checkBalances(item.members)
     );
 
     emit(newState);
   }
 
   addDebugTransaction() async {
+    if (!state.item.owner) return;
     final newState = (state as DetailViewLoaded).copyWith();
 
     final members = newState.item.members.where((m) => !m.deleted).toList();
@@ -85,6 +88,7 @@ class DetailViewCubit extends Cubit<DetailViewState> {
   }
 
   deleteTransaction(Transaction transaction, {List<Transaction>? payoffTransactions}) async {
+    if (!state.item.owner) return;
     final whichState = state.runtimeType == DetailViewPayoffDialog ? state as DetailViewPayoffDialog : state as DetailViewLoaded;
     final newState = whichState.copyWith();
 
@@ -171,6 +175,7 @@ class DetailViewCubit extends Cubit<DetailViewState> {
   }
 
   addMember(String name) async {
+    if (!state.item.owner) return;
     final newState = (state as DetailViewLoaded).copyWith();
     final member = Member(name: name, color: (state as DetailViewAddMemberDialog).color.value, itemId: newState.item.id);
     newState.item.members.add(member);
@@ -197,19 +202,13 @@ class DetailViewCubit extends Cubit<DetailViewState> {
   }
 
   showShareDialog() async {
-    final currentUser = Supabase.instance.client.auth.currentUser;
-
-    if (currentUser != null) {
-      User permission = await DatabaseHelper.instance.getPermission(state.item.id, currentUser.id);
-      if (!permission.fullAccess) {
-        emit(DetailViewShowSnackBar(
-          item: state.item,
-          message: notAuthorizedShareItem
-        ));
-        return;
-      }
+    if (!state.item.owner) {
+      final current = state;
+      emit(DetailViewShowSnackBar(item: current.item, message: notAuthorizedShareItem));
+      emit(current);
+      return;
     }
-    
+
     final newState = DetailViewShareDialog.fromLoaded((state as DetailViewLoaded));
 
     emit(DetailViewShowShareDialog(item: state.item));
@@ -231,6 +230,7 @@ class DetailViewCubit extends Cubit<DetailViewState> {
   }
 
   addPayoff() {
+    if (!state.item.owner) return;
     final newState = (state as DetailViewLoaded).copyWith();
 
     newState.item.payoff();
@@ -314,6 +314,7 @@ class DetailViewCubit extends Cubit<DetailViewState> {
   }
 
   showAddMemberDialog() {
+    if (!state.item.owner) return;
     final newState = DetailViewAddMemberDialog.fromState(state, colormap[0]);
     emit(newState);
   }
@@ -333,6 +334,7 @@ class DetailViewCubit extends Cubit<DetailViewState> {
   }
 
   toggleMemberEditMode() {
+    if (!state.item.owner) return;
     final newState = (state as DetailViewMemberDialog).copyWith(editMode: !(state as DetailViewMemberDialog).editMode, name: TextEditingController(text: (state as DetailViewMemberDialog).member.name), color: Color((state as DetailViewMemberDialog).member.color));
     emit(newState);
   }
@@ -348,6 +350,7 @@ class DetailViewCubit extends Cubit<DetailViewState> {
   }
 
   updateMember() async {
+    if (!state.item.owner) return;
     final newMember = Member.fromMember((state as DetailViewMemberDialog).member, name: (state as DetailViewMemberDialog).name!.text, color: (state as DetailViewMemberDialog).color?.value);
     
     final newState = (state as DetailViewMemberDialog).copyWith(editMode: false, member: newMember);
@@ -361,6 +364,7 @@ class DetailViewCubit extends Cubit<DetailViewState> {
   }
 
   setMemberIsMe(Member member, bool isMe) async {
+    if (!state.item.owner) return;
     bool isSignedIn = Supabase.instance.client.auth.currentSession != null;
 
     final newState = (state as DetailViewMemberDialog).copyWith();
@@ -377,6 +381,7 @@ class DetailViewCubit extends Cubit<DetailViewState> {
   }
 
   toggleEditMode({bool update=false}) {
+    if (!state.item.owner) return;
     final newState;
 
     if (state.runtimeType == DetailViewLoaded) {

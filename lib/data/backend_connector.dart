@@ -34,7 +34,7 @@ class BackendConnector extends PowerSyncBackendConnector {
     final userId = session.user.id;
     final expiresAt = session.expiresAt == null
         ? null
-        : DateTime.fromMillisecondsSinceEpoch(session.expiresAt! * 3600);
+        : DateTime.fromMillisecondsSinceEpoch(session.expiresAt! * Duration.millisecondsPerSecond);
 
     await dotenv.load(fileName: 'keys.env');
 
@@ -65,17 +65,6 @@ class BackendConnector extends PowerSyncBackendConnector {
         .then((response) => null, onError: (error) => null);
   }
 
-  Future<SupabaseClient> getSupabaseClient(PowerSyncDatabase database) async {
-    await dotenv.load(fileName: 'keys.env');
-
-    final supabase = SupabaseClient(
-      AppConfig.isDebug ? dotenv.get('DEBUG_SUPABASE_URL') : dotenv.get('SUPABASE_URL'),
-      AppConfig.isDebug ? dotenv.get('DEBUG_SUPABASE_ANON_KEY') : dotenv.get('SUPABASE_ANON_KEY'),
-    );
-
-    return supabase;
-  }
-
   @override
   Future<void> uploadData(PowerSyncDatabase database) async {
     final transaction = await database.getNextCrudTransaction();
@@ -97,9 +86,23 @@ class BackendConnector extends PowerSyncBackendConnector {
 
         switch (op.op) {
           case UpdateType.put:
-            await supabase
-                .from(table)
-                .insert({...data, 'id': id});
+            try {
+              await supabase.from(table).insert({...data, 'id': id});
+            } on PostgrestException catch (error) {
+              // A new item is inserted before its owner grant, so the insert
+              // must work with only INSERT access. A retry can hit its ID
+              // after an earlier attempt already committed this row.
+              final primaryKey =
+                  table == 'members' ? 'member_pkey' : '${table}_pkey';
+              final duplicatePrimaryKey =
+                  error.message ==
+                  'duplicate key value violates unique constraint "$primaryKey"';
+              if (error.code != '23505' ||
+                  (!duplicatePrimaryKey &&
+                      error.details != 'Key (id)=($id) already exists.')) {
+                rethrow;
+              }
+            }
             break;
           case UpdateType.patch:
             await supabase

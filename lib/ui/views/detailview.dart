@@ -351,6 +351,7 @@ class _DetailViewState extends State<DetailView> {
               },
             ),
             actions: [
+                if (state.item.owner && state is! DetailViewLoading)
                   Row(
                     children: [
                       IconButton(
@@ -372,7 +373,8 @@ class _DetailViewState extends State<DetailView> {
             builder: (context, constraints) =>
                 body(context, constraints.maxHeight),
           ),
-          floatingActionButton: state.runtimeType == DetailViewEditMode ? null : AppConfig.isDebug
+          floatingActionButton: state is DetailViewLoading ||
+              state is DetailViewEditMode ? null : AppConfig.isDebug
             ? SpeedDial(
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.all(Radius.circular(20))),
                 spacing: 5,
@@ -392,7 +394,7 @@ class _DetailViewState extends State<DetailView> {
                     child: const Icon(Icons.add),
                     onTap: cubit.showTransactionDialog,
                   ),
-                  SpeedDialChild(
+                  if (state.item.owner) SpeedDialChild(
                     child: const Icon(Icons.bug_report),
                     onTap: () => showLoadingEntry(context: context, onWait: () async => await cubit.addDebugTransaction()),
                   ),

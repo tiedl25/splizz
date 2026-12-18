@@ -415,6 +415,17 @@ class DatabaseHelper {
     return user;
   }
 
+  Future<bool> canEditItem(String itemId) async {
+    final account = currentUser;
+    if (account == null) return true;
+    final db = await database;
+    final row = await db.getOptional(
+      'SELECT full_access FROM shared WHERE item_id = ? AND user_id = ?',
+      [itemId, account.id],
+    );
+    return row?['full_access'] == 1;
+  }
+
   Future<void> insertItem(Item item, {dynamic db}) async {
     db ??= await instance.database;
 
@@ -648,7 +659,10 @@ class DatabaseHelper {
     if (currentUser != null) {
       User user = await getPermission(item.id, userId!, db: db);
       if (user.fullAccess == false) {
-        await deleteUser(item.id, db: db);
+        await db.execute(
+          'DELETE FROM shared WHERE item_id = ? AND user_id = ?',
+          [item.id, user.userId],
+        );
         return;
       }
     }
