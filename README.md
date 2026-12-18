@@ -229,8 +229,11 @@ bash tool/test_staging.sh
 ```
 
 The test seeds an offline expense in a temporary local database, uses the app's
-sign-in migration, and injects one transient error during the upload. It checks
-that PowerSync retries and that a limited-access member receives the owner's
+sign-in migration, and interrupts the expense upload twice. The first attempt
+fails before reaching Supabase. On the next attempt, Supabase saves the expense
+but the test drops the successful response. It checks that the replay drains
+the upload queue and leaves exactly one expense with its original splits.
+It also verifies that a limited-access member receives the owner's
 edit and can add or edit expenses and their splits. It also checks that
 non-members cannot add or edit expenses and that deleting expenses requires
 full access. It checks isolation against a second group and verifies that
@@ -252,6 +255,20 @@ before running the updated live tests or deploying the updated app. The new
 uploader sends each edit and its complete split list in one RPC. Older builds
 can continue using the existing table writes. Separate writes from those
 builds can still overlap.
+
+The live test queues edits to the same expense in two disconnected PowerSync
+databases. The owner replaces a split, and the member keeps the original
+participant and adds another. The test checks the final amount and exact split
+rows in Supabase and on both clients. With staging credentials exported, also
+run the schedule that drops the owner's successful RPC response after the
+member's newer edit has committed:
+
+```sh
+SPLIZZ_TEST_INTERLEAVED_SPLITS=1 bash tool/test_staging.sh
+```
+
+The test checks that replaying the owner's edit clears its queue and preserves
+the member's newer amount and splits on both clients.
 
 To include the live Dart paths in a separate report, run these commands after
 the Flutter and Android coverage run on the same source revision. The startup

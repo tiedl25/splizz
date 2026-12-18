@@ -12,7 +12,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:splizz/data/backend_connector.dart';
 import 'package:splizz/data/database.dart';
 import 'package:splizz/data/storage_adapter.dart';
+import 'package:splizz/models/operation.model.dart';
 import 'package:splizz/models/schema.dart';
+import 'package:splizz/models/transaction.model.dart';
 import 'package:splizz/models/user.model.dart';
 import 'package:splizz/resources/strings.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' hide User;
@@ -199,6 +201,86 @@ void main() {
         Supabase.instance.client.auth.currentSession?.refreshToken,
         'rotated-test-refresh',
       );
+    },
+  );
+
+  test(
+    'retries the same expense snapshot before uploading a newer edit',
+    () async {
+      final store = DatabaseHelper.instance;
+      final date = DateTime.utc(2025, 6, 12);
+      final expense = Transaction(
+        id: 'fare',
+        itemId: 'trip',
+        memberId: 'alex',
+        description: 'Fare',
+        value: 10,
+        date: date,
+        operations: [
+          Operation(
+            id: 'payment',
+            itemId: 'trip',
+            memberId: 'alex',
+            transactionId: 'fare',
+            value: 10,
+          ),
+        ],
+      );
+      await store.insertTransaction(expense, db: db);
+      for (
+        var pending = await db.getNextCrudTransaction();
+        pending != null;
+        pending = await db.getNextCrudTransaction()
+      ) {
+        await pending.complete();
+      }
+
+      await store.saveEditedTransaction(
+        Transaction.copy(expense)
+          ..value = 20
+          ..operations = [
+            Operation.copy(expense.operations.single)..value = 20,
+          ],
+        db: db,
+      );
+      await store.saveEditedTransaction(
+        Transaction.copy(expense)
+          ..value = 30
+          ..operations = [
+            Operation.copy(expense.operations.single)..value = 30,
+          ],
+        db: db,
+      );
+
+      reusableRpcError = 'network';
+      await expectLater(
+        connector.uploadData(db),
+        throwsA(isA<http.ClientException>()),
+      );
+      reusableRpcError = null;
+      await connector.uploadData(db);
+      await connector.uploadData(db);
+
+      expect(
+        requests.map((request) => request.url.path),
+        everyElement('/rest/v1/rpc/save_expense_edit'),
+      );
+      final payloads = requests
+          .map((request) => jsonDecode(request.body) as Map<String, dynamic>)
+          .toList();
+      expect(payloads, hasLength(3));
+      expect(payloads[0], payloads[1]);
+      expect(payloads[0]['edit_id'], isNot(payloads[2]['edit_id']));
+      expect(payloads.map((payload) => payload['expense']['value']), [
+        20,
+        20,
+        30,
+      ]);
+      expect(
+        payloads.map((payload) => (payload['splits'] as List).single['value']),
+        [20, 20, 30],
+      );
+      expect(await db.getNextCrudTransaction(), isNull);
     },
   );
 

@@ -10,6 +10,7 @@ import 'package:path_provider_platform_interface/path_provider_platform_interfac
 import 'package:powersync/powersync.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:splizz/data/app_config.dart';
+import 'package:splizz/data/backend_connector.dart';
 import 'package:splizz/data/database.dart';
 import 'package:splizz/models/item.model.dart';
 import 'package:splizz/models/member.model.dart';
@@ -60,8 +61,8 @@ class _TemporaryPaths extends PathProviderPlatform {
   Future<String?> getApplicationDocumentsPath() async => directory.path;
 }
 
-/// Interrupt only the first upload of the fixture expense, after earlier
-/// writes in the same PowerSync batch have reached the real dev server.
+/// Fail the first fixture expense upload before it reaches Supabase, then
+/// lose the first successful response from Supabase to the same insert.
 class _InterruptExpenseUpload extends http.BaseClient {
   _InterruptExpenseUpload(this.server, this.expenseId);
 
@@ -69,18 +70,24 @@ class _InterruptExpenseUpload extends http.BaseClient {
   final String expenseId;
   final _client = http.Client();
   int attempts = 0;
+  final expenseResponses = <int>[];
+  bool lostSuccessfulResponse = false;
+  Future<void> Function()? afterExpenseUpdate;
+  final expenseEditIds = <String>[];
   final uploadResponses = <String, int>{};
   String? discardedCode;
   String? duplicateConstraint;
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    var isFixtureExpense = false;
     if (request is http.Request &&
         request.method == 'POST' &&
         request.url.origin == server.origin &&
         request.url.path == '/rest/v1/transactions') {
       final body = jsonDecode(request.body);
-      if (body is Map && body['id'] == expenseId && ++attempts == 1) {
+      isFixtureExpense = body is Map && body['id'] == expenseId;
+      if (isFixtureExpense && ++attempts == 1) {
         return http.StreamedResponse(
           Stream.value(
             utf8.encode(
@@ -104,38 +111,43 @@ class _InterruptExpenseUpload extends http.BaseClient {
         request.url.path.startsWith('/rest/v1/')) {
       uploadResponses[request.url.pathSegments.last] = response.statusCode;
     }
+    if (isFixtureExpense) {
+      expenseResponses.add(response.statusCode);
+      if (!lostSuccessfulResponse &&
+          response.statusCode >= 200 &&
+          response.statusCode < 300) {
+        await response.stream.drain<void>().timeout(
+          const Duration(seconds: 20),
+        );
+        lostSuccessfulResponse = true;
+        throw http.ClientException(
+          'Lost the response to the committed fixture insert',
+        );
+      }
+    }
+    if (request is http.Request &&
+        request.method == 'POST' &&
+        request.url.origin == server.origin &&
+        request.url.path == '/rest/v1/rpc/save_expense_edit' &&
+        response.statusCode >= 200 &&
+        response.statusCode < 300) {
+      final body = jsonDecode(request.body) as Map<String, dynamic>;
+      if (body['expense']['id'] == expenseId) {
+        expenseEditIds.add(body['edit_id'] as String);
+        if (afterExpenseUpdate case final afterUpdate?) {
+          afterExpenseUpdate = null;
+          await response.stream.drain<void>().timeout(
+            const Duration(seconds: 20),
+          );
+          await afterUpdate();
+        }
+      }
+    }
     return response;
   }
 
   @override
   void close() => _client.close();
-}
-
-class _ReaderConnector extends PowerSyncBackendConnector {
-  _ReaderConnector(this.client, this.endpoint);
-
-  final SupabaseClient client;
-  final String endpoint;
-
-  @override
-  Future<PowerSyncCredentials?> fetchCredentials() async {
-    final session = client.auth.currentSession;
-    if (session == null) return null;
-    return PowerSyncCredentials(
-      endpoint: endpoint,
-      token: session.accessToken,
-      userId: session.user.id,
-    );
-  }
-
-  @override
-  Future<void> uploadData(PowerSyncDatabase database) async {
-    if (await database.getNextCrudTransaction() != null) {
-      throw StateError(
-        'The reader PowerSync database unexpectedly queued a write',
-      );
-    }
-  }
 }
 
 String _requiredEnvironment(String name) {
@@ -233,7 +245,7 @@ void main() {
 
     await dotenv.load(fileName: 'keys.env');
     final server = _debugEndpoint('DEBUG_SUPABASE_URL', 'SUPABASE_URL');
-    final syncEndpoint = _debugEndpoint('POWERSYNC_DEBUG_URL', 'POWERSYNC_URL');
+    _debugEndpoint('POWERSYNC_DEBUG_URL', 'POWERSYNC_URL');
     final key = dotenv.get('DEBUG_SUPABASE_ANON_KEY');
     _enableHostServices();
 
@@ -385,18 +397,62 @@ void main() {
       return remoteExpense();
     });
     expect(migrated['value'], 30);
-    expect(
-      transport.attempts,
-      greaterThanOrEqualTo(2),
-      reason: 'The production connector must retry the interrupted upload',
+    final migratedOperations = await _until(
+      'the replayed upload to drain',
+      () async {
+        expect(transport.discardedCode, isNull);
+        if ((await ownerDb.getUploadQueueStats()).count != 0) return null;
+        return owner
+            .from('operations')
+            .select('id, member_id, value')
+            .eq('transaction_id', expense.id)
+            .eq('item_id', item.id);
+      },
     );
-    await _until('both migrated operations', () async {
-      final operations = await owner
-          .from('operations')
-          .select('value')
-          .eq('transaction_id', expense.id);
-      return operations.length == 2 ? operations : null;
-    });
+    expect(transport.lostSuccessfulResponse, isTrue);
+    expect(
+      transport.expenseResponses,
+      [201, 409],
+      reason:
+          'Supabase must commit the first real insert and reject its replay',
+    );
+    expect(transport.attempts, 3);
+    final migratedExpenses = await owner
+        .from('transactions')
+        .select('id, value')
+        .eq('item_id', item.id);
+    expect(migratedExpenses, [
+      {'id': expense.id, 'value': 30},
+    ]);
+    expect(
+      migratedOperations,
+      unorderedEquals([
+        for (final operation in expense.operations)
+          {
+            'id': operation.id,
+            'member_id': operation.memberId,
+            'value': operation.value,
+          },
+      ]),
+    );
+    await expectLater(
+      reader.rpc<void>(
+        'save_expense_edit',
+        params: {
+          'edit_id': expense.id,
+          'expense': expense.toMap(),
+          'splits': expense.operations.map((row) => row.toMap()).toList(),
+        },
+      ),
+      throwsA(
+        isA<PostgrestException>().having(
+          (error) => error.code,
+          'code',
+          '42501',
+        ),
+      ),
+      reason: 'The atomic edit migration must be applied and reject nonmembers',
+    );
     final local = await store.getItem(item.id);
     expect(
       local.members.firstWhere((member) => member.id == ownerMember.id).email,
@@ -485,9 +541,8 @@ void main() {
     );
     addTearDown(readerDb.close);
     await readerDb.initialize();
-    await readerDb.connect(
-      connector: _ReaderConnector(reader, syncEndpoint.toString()),
-    );
+    final readerConnector = BackendConnector(client: reader);
+    await readerDb.connect(connector: readerConnector);
     Future<Map<String, dynamic>?> syncedReaderExpense() => readerDb.getOptional(
       'SELECT value, description FROM transactions WHERE id = ?',
       [expense.id],
@@ -500,6 +555,154 @@ void main() {
       ))['value'],
       30,
     );
+    final thirdMember = Member(
+      name: 'Third split member',
+      color: 0xff388e3c,
+      itemId: item.id,
+    );
+    await store.insertMember(thirdMember);
+    await _until(
+      'the reader to receive the third split member',
+      () => readerDb.getOptional('SELECT id FROM members WHERE id = ?', [
+        thirdMember.id,
+      ]),
+    );
+    final payment = expense.operations.singleWhere(
+      (operation) => operation.memberId == ownerMember.id,
+    );
+    final originalShare = expense.operations.singleWhere(
+      (operation) => operation.memberId == readerMember.id,
+    );
+    Operation thirdMemberShare(double value) => Operation(
+      itemId: item.id,
+      transactionId: expense.id,
+      memberId: thirdMember.id,
+      value: value,
+    );
+    final ownerEdit = Transaction.copy(expense)
+      ..description = 'Offline owner edit'
+      ..value = 41
+      ..operations = [
+        Operation.copy(payment)..value = 41,
+        thirdMemberShare(-41),
+      ];
+    final readerEdit = Transaction.copy(expense)
+      ..description = 'Offline member edit'
+      ..value = 53
+      ..operations = [
+        Operation.copy(payment)..value = 53,
+        Operation.copy(originalShare)..value = -33,
+        thirdMemberShare(-20),
+      ];
+    await Future.wait([ownerDb.disconnect(), readerDb.disconnect()]);
+    await Future.wait([
+      store.saveEditedTransaction(ownerEdit, db: ownerDb),
+      store.saveEditedTransaction(readerEdit, db: readerDb),
+    ]);
+    expect(
+      (await syncedReaderExpense())?['description'],
+      readerEdit.description,
+    );
+    expect((await remoteExpense())?['description'], expense.description);
+    expect((await ownerDb.getUploadQueueStats()).count, greaterThan(0));
+    expect((await readerDb.getUploadQueueStats()).count, greaterThan(0));
+
+    final interleave =
+        Platform.environment['SPLIZZ_TEST_INTERLEAVED_SPLITS'] == '1';
+    final ownerUpdated = Completer<void>();
+    final releaseOwner = Completer<void>();
+    if (interleave) {
+      // Let the member commit after the owner, but before the owner gets
+      // a response. Replaying the older edit must leave the member's edit intact.
+      transport.afterExpenseUpdate = () async {
+        ownerUpdated.complete();
+        await releaseOwner.future;
+        throw http.ClientException(
+          'Lost the response to the committed owner edit',
+        );
+      };
+    }
+    try {
+      await store.connectToDatabase(ownerDb);
+      if (interleave) {
+        await ownerUpdated.future.timeout(_syncTimeout);
+      } else {
+        await _until(
+          'the owner edit to upload',
+          () async =>
+              (await ownerDb.getUploadQueueStats()).count == 0 ? true : null,
+        );
+      }
+      final ownerSplits = await owner
+          .from('operations')
+          .select('id')
+          .eq('transaction_id', expense.id);
+      expect(
+        ownerSplits.map((row) => row['id']),
+        unorderedEquals(ownerEdit.operations.map((operation) => operation.id)),
+        reason: 'The first edit must remove the original share and add its replacement',
+      );
+      await readerDb.connect(connector: readerConnector);
+      await _until(
+        'the member edit to upload',
+        () async =>
+            (await readerDb.getUploadQueueStats()).count == 0 ? true : null,
+      );
+    } finally {
+      releaseOwner.complete();
+    }
+    await _until(
+      'both edit queues to drain',
+      () async =>
+          (await ownerDb.getUploadQueueStats()).count == 0 ? true : null,
+    );
+
+    if (interleave) {
+      expect(transport.expenseEditIds, hasLength(2));
+      expect(transport.expenseEditIds.toSet(), hasLength(1));
+    }
+    final remote = (await remoteExpense())!;
+    expect(remote['description'], readerEdit.description);
+    final remoteSplits = await owner
+        .from('operations')
+        .select('id, member_id, value')
+        .eq('transaction_id', expense.id);
+    List<Map<String, dynamic>> splitRows(Iterable<Operation> operations) => [
+      for (final operation in operations)
+        {
+          'id': operation.id,
+          'member_id': operation.memberId,
+          'value': operation.value,
+        },
+    ];
+    final matchingSplits = unorderedEquals(splitRows(readerEdit.operations));
+    expect(remote['value'], readerEdit.value);
+    expect(
+      remoteSplits,
+      matchingSplits,
+      reason: 'The server must retain one complete edit, including its matching splits',
+    );
+    for (final db in [ownerDb, readerDb]) {
+      await _until(
+        'the complete expense edit to sync to both clients',
+        () async {
+          final row = await db.getOptional(
+            'SELECT description, value FROM transactions WHERE id = ?',
+            [expense.id],
+          );
+          final splits = await store.getTransactionOperations(
+            expense.id,
+            db: db,
+          );
+          return row?['description'] == readerEdit.description &&
+                  row?['value'] == readerEdit.value &&
+                  matchingSplits.matches(splitRows(splits), {})
+              ? true
+              : null;
+        },
+      );
+    }
+
     await store.saveEditedTransaction(
       Transaction.copy(expense)..description = 'Edited by owner',
     );

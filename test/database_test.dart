@@ -150,4 +150,56 @@ void main() {
     await store.deleteMember(saved, db: db);
     expect(await store.getMembers(db: db), isEmpty);
   });
+
+  test(
+    'a failed split insert rolls back the expense and upload command',
+    () async {
+      await db.updateSchema(schema);
+      final original = expense('meal');
+      await store.insertTransaction(original, db: db);
+      final before = (await db.getUploadQueueStats()).count;
+      await db.execute("""
+      CREATE TRIGGER reject_split_for_test
+      INSTEAD OF INSERT ON operations
+      WHEN NEW.id = 'rejected-split'
+      BEGIN
+        SELECT RAISE(ABORT, 'fixture rejected the replacement split');
+      END
+    """);
+      final edit = Transaction.copy(original)
+        ..description = 'Edited meal'
+        ..value = 40
+        ..operations = [
+          Operation.copy(original.operations.last)..value = 40,
+          Operation(
+            id: 'rejected-split',
+            itemId: 'trip',
+            transactionId: original.id,
+            memberId: 'sam',
+            value: -40,
+          ),
+        ];
+
+      await expectLater(
+        store.saveEditedTransaction(edit, db: db),
+        throwsA(
+          predicate<Object>(
+            (error) => error.toString().contains(
+              'fixture rejected the replacement split',
+            ),
+          ),
+        ),
+      );
+
+      final saved = (await store.getTransactions(db: db)).single;
+      expect(saved.description, original.description);
+      expect(saved.value, original.value);
+      final splits = await store.getTransactionOperations(original.id, db: db);
+      expect(
+        {for (final row in splits) row.id: row.value},
+        {for (final row in original.operations) row.id: row.value},
+      );
+      expect((await db.getUploadQueueStats()).count, before);
+    },
+  );
 }

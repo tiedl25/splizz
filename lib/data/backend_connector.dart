@@ -1,6 +1,9 @@
+import 'dart:convert';
+
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:powersync/powersync.dart';
 import 'package:splizz/data/app_config.dart';
+import 'package:splizz/models/schema.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:logging/logging.dart';
 final log = Logger('powersync-supabase');
@@ -19,13 +22,18 @@ final List<RegExp> fatalResponseCodes = [
 
 class BackendConnector extends PowerSyncBackendConnector {
   Future<void>? _refreshFuture;
+  final SupabaseClient? _client;
 
-  BackendConnector();
+  BackendConnector({SupabaseClient? client}) : _client = client;
+
+  SupabaseClient get _supabase => _client ?? Supabase.instance.client;
+
+
   @override
   Future<PowerSyncCredentials?> fetchCredentials() async {
     await _refreshFuture;
 
-    final session = Supabase.instance.client.auth.currentSession;
+    final session = _supabase.auth.currentSession;
     if (session == null) {
       return null;
     }
@@ -59,7 +67,7 @@ class BackendConnector extends PowerSyncBackendConnector {
     //
     // Timeout the refresh call to avoid waiting for long retries,
     // and ignore any errors. Errors will surface as expired tokens.
-    _refreshFuture = Supabase.instance.client.auth
+    _refreshFuture = _supabase.auth
         .refreshSession()
         .timeout(const Duration(seconds: 5))
         .then((response) => null, onError: (error) => null);
@@ -72,10 +80,24 @@ class BackendConnector extends PowerSyncBackendConnector {
       return;
     }
 
-    final supabase = Supabase.instance.client;
+    final supabase = _supabase;
     CrudEntry? lastOp;
 
     try {
+      final edit = transaction.crud.firstOrNull;
+      if (edit != null && edit.table == expenseEditsTable) {
+        lastOp = edit;
+        final payload = jsonDecode(edit.opData!['payload'] as String)
+            as Map<String, dynamic>;
+        // The remaining CRUD entries in this batch are the local projection
+        // of this same edit, already represented by the complete snapshot.
+        await supabase.rpc<void>(
+          'save_expense_edit',
+          params: {'edit_id': edit.id, ...payload},
+        );
+        await transaction.complete();
+        return;
+      }
       // The data that needs to be changed in the remote db
       for (var op in transaction.crud) {
         lastOp = op;

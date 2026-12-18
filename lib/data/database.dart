@@ -538,9 +538,24 @@ class DatabaseHelper {
         operations.map((operation) => updateOperation(operation, db: db)));
   }
 
-  Future<void> saveEditedTransaction(Transaction transaction) async {
-    final db = await database;
-    await db.writeTransaction((context) async {
+  Future<void> saveEditedTransaction(
+    Transaction transaction, {
+    PowerSyncDatabase? db,
+  }) async {
+    final target = db ?? await database;
+    await target.writeTransaction((context) async {
+      if (target.schema.tables.any((table) => table.name == expenseEditsTable)) {
+        await context.execute(
+          'INSERT INTO $expenseEditsTable (id, payload) VALUES (?, ?)',
+          [
+            const Uuid().v4(),
+            jsonEncode({
+              'expense': transaction.toMap(),
+              'splits': transaction.operations.map((row) => row.toMap()).toList(),
+            }),
+          ],
+        );
+      }
       final previous = await getTransactionOperations(transaction.id, db: context);
       final previousIds = previous.map((operation) => operation.id).toSet();
       final currentIds = transaction.operations.map((operation) => operation.id).toSet();
