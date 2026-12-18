@@ -40,8 +40,9 @@ class Member {
         payoff: payoff ?? m.payoff,
         history: history ?? m.history,
         active: active ?? m.active,
+        deleted: m.deleted,
         timestamp: timestamp ?? m.timestamp,
-        email: email
+        email: email ?? m.email
     );
   }
 

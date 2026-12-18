@@ -140,16 +140,16 @@ class DetailViewCubit extends Cubit<DetailViewState> {
     emit(newState);
   }
 
-  setMemberActivity(Member member, bool value) {
-    final newState = (state as DetailViewMemberDialog).copyWith();
-
-    member = Member.fromMember(member, active: value, timestamp: DateTime.now());
-    DatabaseHelper.instance.updateMember(member);
-
-    newState.item.members[newState.item.members.indexWhere((element) => element.id == member.id)] = member;
-    newState.member = member;
-
-    emit(newState);
+  Future<void> setMemberActivity(Member member, bool value) async {
+    if (!state.item.owner) return;
+    final updated = Member.fromMember(member, active: value, timestamp: DateTime.now());
+    await DatabaseHelper.instance.updateMember(updated);
+    final current = state;
+    final index = current.item.members.indexWhere((candidate) => candidate.id == member.id);
+    current.item.members[index] = updated;
+    if (current is DetailViewMemberDialog && current.member.id == member.id) {
+      emit(current.copyWith(member: updated));
+    }
   }
 
   changeMemberColor(Member member, Color color) {
@@ -300,9 +300,9 @@ class DetailViewCubit extends Cubit<DetailViewState> {
   }
 
   dismissPayoffDialog() {
-    final newState = DetailViewLoaded.fromPayoffDialog(state as DetailViewPayoffDialog);
-
-    emit(newState);
+    final current = state;
+    if (current is! DetailViewPayoffDialog) return;
+    emit(DetailViewLoaded.fromPayoffDialog(current));
   }
 
   showAddMemberDialog() {
@@ -320,9 +320,9 @@ class DetailViewCubit extends Cubit<DetailViewState> {
   }
 
   closeMemberDialog() {
-    final newState = DetailViewLoaded.from(state as DetailViewMemberDialog, unbalanced: checkBalances((state as DetailViewMemberDialog).item.members));
-
-    emit(newState);
+    final current = state;
+    if (current is! DetailViewMemberDialog) return;
+    emit(DetailViewLoaded.from(current, unbalanced: checkBalances(current.item.members)));
   }
 
   toggleMemberEditMode() {
@@ -332,13 +332,10 @@ class DetailViewCubit extends Cubit<DetailViewState> {
   }
 
   deleteMember() async {
-    final newState = DetailViewLoaded.from(state as DetailViewMemberDialog);
-
-    await DatabaseHelper.instance.markMemberDeleted((state as DetailViewMemberDialog).member);
-
-    newState.item.members.firstWhere((element) => element.id == (state as DetailViewMemberDialog).member.id).deleted = true;
-
-    emit(newState);
+    if (!state.item.owner) return;
+    final current = state as DetailViewMemberDialog;
+    await DatabaseHelper.instance.markMemberDeleted(current.member);
+    emit(DetailViewLoaded.from(current));
   }
 
   updateMember() async {
@@ -364,10 +361,11 @@ class DetailViewCubit extends Cubit<DetailViewState> {
       final email = isSignedIn ? Supabase.instance.client.auth.currentUser?.email : "thisIsMe";
       newState.item.members.where((m) => m.email == email).forEach((m) => m.email = "");
       newState.item.members.firstWhere((m) => m.id == member.id).email = email;
-      Future.wait(newState.item.members.map((member) => DatabaseHelper.instance.updateMember(member)));
+      await Future.wait(newState.item.members.map((member) => DatabaseHelper.instance.updateMember(member)));
     } else {
-      newState.item.members.firstWhere((m) => m.id == member.id).email = "";
-      DatabaseHelper.instance.updateMember(member);
+      final selected = newState.item.members.firstWhere((m) => m.id == member.id);
+      selected.email = "";
+      await DatabaseHelper.instance.updateMember(selected);
     }
     emit(newState);
   }

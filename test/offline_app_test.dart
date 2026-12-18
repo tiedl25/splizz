@@ -291,6 +291,112 @@ void main() {
   );
 
   test(
+    'settlement actions update sharing options and guard a balanced ledger',
+    () async {
+      final (_, detail) = await openTrip();
+      final warning = detail.stream
+          .where((state) => state is DetailViewShowSnackBar)
+          .cast<DetailViewShowSnackBar>()
+          .first;
+      detail.showPayoffDialog();
+      expect((await warning).message, noUnbalancedTransactions);
+      expect(detail.state, isA<DetailViewLoaded>());
+
+      await detail.addTransaction(
+        Transaction(
+          description: 'Dinner',
+          itemId: 'trip',
+          memberId: 'alex',
+          value: 30,
+          date: DateTime(2025, 6, 12),
+        ),
+        0,
+        [
+          {'listId': 1, 'id': 'sam', 'balance': 30.0},
+        ],
+      );
+      detail.showPayoffDialog();
+      expect(detail.state, isA<DetailViewPayoffDialog>());
+      detail.changeWhatToShare([false, true, true]);
+      expect((detail.state as DetailViewPayoffDialog).whatToShare, [
+        false,
+        true,
+        true,
+      ]);
+      detail.dismissPayoffDialog();
+      detail.showPastPayoffDialog('past-payoff');
+      final past = detail.state as DetailViewPayoffDialog;
+      expect(past.past, isTrue);
+      expect(past.payoffId, 'past-payoff');
+      detail.dismissPayoffDialog();
+      detail.togglePieChart();
+      expect((detail.state as DetailViewLoaded).showPieChart, isTrue);
+      detail.togglePieChart(showPieChart: false);
+      expect((detail.state as DetailViewLoaded).showPieChart, isFalse);
+    },
+  );
+
+  test(
+    'settles an offline expense and restores its balances after undo',
+    () async {
+      final (_, detail) = await openTrip();
+      final expense = Transaction(
+        id: 'dinner',
+        description: 'Dinner',
+        itemId: 'trip',
+        memberId: 'alex',
+        value: 30,
+        date: DateTime(2025, 6, 12),
+      );
+      await detail.addTransaction(expense, 0, [
+        {'listId': 1, 'id': 'sam', 'balance': 30.0},
+      ]);
+      await store.insertTransaction(expense);
+
+      final settlementSaved = db
+          .watch(
+            'SELECT * FROM operations WHERE transaction_id != ?',
+            parameters: [expense.id],
+          )
+          .firstWhere((rows) => rows.length == 2);
+      detail.addPayoff();
+      await settlementSaved;
+      await detail.fetchData();
+
+      final settled = detail.state.item;
+      final payoff = settled.history.singleWhere(
+        (entry) => entry.description == 'payoff',
+      );
+      final settledExpense = settled.history.singleWhere(
+        (entry) => entry.id == expense.id,
+      );
+      expect(settledExpense.payoffId, payoff.id);
+      expect(settled.members.map((member) => member.balance), [0, 0]);
+      expect(payoff.operations.map((operation) => operation.value), [30, -30]);
+
+      detail.showPastPayoffDialog(payoff.id);
+      final settlementRemoved = db
+          .watch(
+            'SELECT id FROM transactions WHERE id = ?',
+            parameters: [payoff.id],
+          )
+          .firstWhere((rows) => rows.isEmpty);
+      await detail.deleteTransaction(
+        payoff,
+        payoffTransactions: [settledExpense],
+      );
+      await settlementRemoved;
+      await detail.fetchData();
+
+      final reopened = detail.state.item;
+      expect(reopened.history.single.id, expense.id);
+      expect(reopened.history.single.payoffId, isNull);
+      expect(reopened.members.map((member) => member.balance), [30, -30]);
+      expect(await store.getTransactionOperations(payoff.id), isEmpty);
+    },
+  );
+
+  test(
     'failed sign-in sync preserves a group, expense and attachment for retry',
     () async {
       final (_, detail) = await openTrip();
@@ -363,6 +469,145 @@ void main() {
       await db.disconnectAndClear();
       await db.updateSchema(localSchema);
     });
+  }
+
+  testWidgets(
+    'an unbalanced group opens the new settlement dialog and can cancel',
+    (tester) async {
+      final detail = await prepareDetail(tester);
+      await tester.runAsync(() async {
+        final expense = Transaction(
+          id: 'to-settle',
+          itemId: 'trip',
+          memberId: 'alex',
+          description: 'Train tickets',
+          value: 20,
+          date: DateTime.utc(2025, 6, 12),
+        );
+        await detail.addTransaction(expense, 0, [
+          {'listId': 1, 'id': 'sam', 'balance': 20.0},
+        ]);
+        await store.insertTransaction(expense);
+        await detail.fetchData();
+      });
+      await showDetail(tester, detail);
+      await tester.tap(find.byIcon(Icons.handshake).hitTestable());
+      await tester.pumpAndSettle();
+      expect(find.text(payoffDialogTitle), findsOneWidget);
+      expect(
+        detail.state,
+        isA<DetailViewPayoffDialog>().having(
+          (state) => state.past,
+          'past',
+          isFalse,
+        ),
+      );
+      await tester.tap(find.text(dialogCancel).hitTestable());
+      await tester.pumpAndSettle();
+      expect(find.text(payoffDialogTitle), findsNothing);
+      expect(detail.state.item.history.single.payoffId, isNull);
+      expect(detail.state.item.members.map((member) => member.balance), [
+        20,
+        -20,
+      ]);
+    },
+  );
+
+  testWidgets('settlement history supports cancelling and confirming undo', (
+    tester,
+  ) async {
+    final detail = await prepareDetail(tester);
+    final payoff = Transaction.payoff(timestamp: DateTime.utc(2025, 6, 13))
+      ..itemId = 'trip';
+    await tester.runAsync(() async {
+      final expense = Transaction(
+        id: 'settled-dinner',
+        itemId: 'trip',
+        memberId: 'alex',
+        description: 'Settled dinner',
+        value: 30,
+        date: DateTime.utc(2025, 6, 12),
+      );
+      await detail.addTransaction(expense, 0, [
+        {'listId': 1, 'id': 'sam', 'balance': 30.0},
+      ]);
+      await store.insertTransaction(expense);
+      await store.insertTransaction(payoff, payoffTransactions: [expense]);
+      await detail.fetchData();
+    });
+    await showDetail(tester, detail);
+    await tester.tap(find.byType(PayoffTile));
+    await tester.pumpAndSettle();
+    expect(find.text('Settled dinner'), findsOneWidget);
+    final undo = find.byIcon(Icons.delete).hitTestable();
+    await tester.tap(undo);
+    await tester.pumpAndSettle();
+    expect(find.text(dismissDialogTitle), findsOneWidget);
+    await tester.tap(find.text(dialogCancel));
+    await tester.pumpAndSettle();
+    expect(
+      detail.state.item.history
+          .singleWhere((entry) => entry.id == 'settled-dinner')
+          .payoffId,
+      payoff.id,
+    );
+    expect(detail.state.item.members.map((entry) => entry.balance), [0, 0]);
+
+    await tester.tap(undo);
+    await tester.pumpAndSettle();
+    final confirm = tester.widget<CupertinoButton>(
+      find.widgetWithText(CupertinoButton, dialogOk),
+    );
+    await tester.runAsync(() async {
+      final restored = detail.stream.firstWhere(
+        (state) => state.runtimeType == DetailViewLoaded,
+      );
+      confirm.onPressed!();
+      await restored.timeout(const Duration(seconds: 5));
+    });
+    await tester.pumpAndSettle();
+    expect(find.byType(PayoffTile), findsNothing);
+    expect(find.text('Settled dinner'), findsOneWidget);
+    expect(detail.state.item.members.map((entry) => entry.balance), [30, -30]);
+    final saved = await tester.runAsync(() => store.getItem('trip'));
+    expect(saved?.history.single.payoffId, isNull);
+  });
+
+  for (final signedIn in [false, true]) {
+    test(
+      'member identity moves the user balance when signed in is $signedIn',
+      () async {
+        final (_, detail) = await openTrip();
+        final expense = Transaction(
+          id: 'identity-expense',
+          itemId: 'trip',
+          memberId: 'alex',
+          description: 'Dinner',
+          value: 30,
+          date: DateTime.utc(2025, 6, 12),
+        );
+        await detail.addTransaction(expense, 0, [
+          {'listId': 1, 'id': 'sam', 'balance': 30.0},
+        ]);
+        await store.insertTransaction(expense);
+        if (signedIn) await startLocalSignedInSession();
+        await detail.fetchData();
+        final sam = detail.state.item.members.firstWhere(
+          (member) => member.id == 'sam',
+        );
+        expect(await store.getUserBalance(itemId: 'trip'), 30);
+        detail.showMemberDialog(sam);
+        await detail.setMemberIsMe(sam, true);
+        final reloaded = await store.getItem('trip');
+        expect(reloaded.members.map((member) => member.email), [
+          '',
+          signedIn ? 'alex@example.com' : 'thisIsMe',
+        ]);
+        expect(await store.getUserBalance(itemId: 'trip'), -30);
+        await detail.setMemberIsMe(sam, false);
+        expect(await store.getUserBalance(itemId: 'trip'), 0);
+      },
+    );
   }
 
   test('an attachment timeout during sign-in leaves the offline ledger available for retry', () async {
@@ -573,6 +818,58 @@ void main() {
     },
   );
 
+  test(
+    'undo rejects a settlement that contains an expense for a deleted member',
+    () async {
+      final (_, detail) = await openTrip();
+      final expense = Transaction(
+        id: 'meal',
+        itemId: 'trip',
+        description: 'Dinner',
+        memberId: 'alex',
+        date: DateTime.utc(2025, 6, 12),
+        value: 20,
+        operations: [
+          Operation(
+            itemId: 'trip',
+            memberId: 'alex',
+            transactionId: 'meal',
+            value: 20,
+          ),
+          Operation(
+            itemId: 'trip',
+            memberId: 'sam',
+            transactionId: 'meal',
+            value: -20,
+          ),
+        ],
+      );
+      await store.insertTransaction(expense);
+      final payoff = Transaction.payoff(timestamp: DateTime.utc(2025, 6, 13))
+        ..itemId = 'trip';
+      await store.insertTransaction(payoff, payoffTransactions: [expense]);
+      await store.markMemberDeleted(detail.state.item.members.last);
+      await detail.fetchData();
+      detail.showPastPayoffDialog(payoff.id);
+
+      final warning = detail.stream
+          .where((event) => event is DetailViewShowSnackBar)
+          .cast<DetailViewShowSnackBar>()
+          .first;
+      await detail.deleteTransaction(payoff, payoffTransactions: [expense]);
+      expect((await warning).message, contains('deleted members'));
+      final saved = await store.getItem('trip');
+      expect(
+        saved.history.map((entry) => entry.id),
+        containsAll([expense.id, payoff.id]),
+      );
+      expect(
+        saved.history.singleWhere((entry) => entry.id == expense.id).payoffId,
+        payoff.id,
+      );
+    },
+  );
+
   test('validates new group title and members before saving', () async {
     final (master, _) = await openTrip();
     master.showItemDialog();
@@ -665,6 +962,134 @@ void main() {
       },
     );
   }
+
+  testWidgets(
+    'members without full access can add and edit expenses but cannot manage the group',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(480, 900);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      final detail = await prepareDetail(tester);
+      await tester.runAsync(() async {
+        await store.insertTransaction(
+          Transaction(
+            id: 'readonly-expense',
+            itemId: 'trip',
+            memberId: 'alex',
+            description: 'Dinner',
+            date: DateTime.utc(2025, 6, 12),
+            value: 10,
+            operations: [
+              Operation(
+                itemId: 'trip',
+                memberId: 'alex',
+                transactionId: 'readonly-expense',
+                value: 10,
+              ),
+              Operation(
+                itemId: 'trip',
+                memberId: 'sam',
+                transactionId: 'readonly-expense',
+                value: -10,
+              ),
+            ],
+          ),
+        );
+        await restoreTestSession();
+        await store.login(synchronize: (_) async {});
+        await db.execute(
+          'UPDATE shared SET full_access = 0 WHERE item_id = ?',
+          ['trip'],
+        );
+        await detail.fetchData();
+      });
+      await showDetail(tester, detail);
+      expect(detail.state.item.owner, isFalse);
+      expect(find.byIcon(Icons.share).hitTestable(), findsNothing);
+      expect(find.byIcon(Icons.edit).hitTestable(), findsNothing);
+      await tester.tap(find.byType(FloatingActionButton));
+      await tester.pumpAndSettle();
+      if (AppConfig.isDebug) {
+        await tester.tap(find.byIcon(Icons.add).hitTestable());
+        await tester.pumpAndSettle();
+      }
+      final expenseDialog = find.byType(TransactionDialog);
+      expect(expenseDialog, findsOneWidget);
+      final create = tester
+          .element(expenseDialog)
+          .read<TransactionDialogCubit>();
+      final created = await tester.runAsync(() async {
+        (create.state as TransactionDialogLoaded).descriptionController.text =
+            'Coffee by member';
+        create.changePayer(0);
+        create.updateTransactionValue('8,00');
+        return create.addTransaction();
+      });
+      expect(created?.isSuccess, isTrue);
+      final newExpense = await tester.runAsync(
+        () => db.get('SELECT value FROM transactions WHERE description = ?', [
+          'Coffee by member',
+        ]),
+      );
+      expect(newExpense?['value'], 8);
+      Navigator.of(tester.element(expenseDialog)).pop();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Dinner'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byIcon(Icons.pie_chart));
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.pie_chart).hitTestable(), findsOneWidget);
+      expect(find.byIcon(Icons.edit).hitTestable(), findsOneWidget);
+      expect(find.byType(DismissTile), findsNothing);
+      await tester.tap(find.byIcon(Icons.edit).hitTestable());
+      await tester.pumpAndSettle();
+      expect(expenseDialog, findsOneWidget);
+      final edit = tester.element(expenseDialog).read<TransactionDialogCubit>();
+      final saved = await tester.runAsync(() async {
+        (edit.state as TransactionDialogEdit).descriptionController.text =
+            'Dinner edited by member';
+        return edit.editTransaction();
+      });
+      expect(saved?.isSuccess, isTrue);
+      final editedExpense = await tester.runAsync(
+        () => db.get('SELECT description FROM transactions WHERE id = ?', [
+          'readonly-expense',
+        ]),
+      );
+      expect(editedExpense?['description'], 'Dinner edited by member');
+      Navigator.of(tester.element(expenseDialog)).pop();
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find
+            .descendant(
+              of: find.byType(DetailviewMemberBar),
+              matching: find.text('Sam'),
+            )
+            .hitTestable(),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<SwitchListTile>(find.widgetWithText(SwitchListTile, active))
+            .onChanged,
+        isNull,
+      );
+      expect(find.byIcon(Icons.delete).hitTestable(), findsNothing);
+
+      final dinner = detail.state.item.history.singleWhere(
+        (expense) => expense.id == 'readonly-expense',
+      );
+      await detail.deleteTransaction(dinner);
+      expect(dinner.deleted, isFalse);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(() async {
+        await Supabase.instance.client.auth.signOut(scope: SignOutScope.local);
+        await db.disconnectAndClear();
+        await db.updateSchema(localSchema);
+      });
+    },
+  );
 
   testWidgets(
     'the share dialog sends addressed and reusable links and shows a denied request',
@@ -802,6 +1227,100 @@ void main() {
     expect(find.text('Offline home'), findsOneWidget);
   });
 
+  testWidgets('adds, renames, deactivates and deletes a balanced member', (
+    tester,
+  ) async {
+    final detail = await prepareDetail(tester);
+    await showDetail(tester, detail);
+    final memberBar = find.byType(DetailviewMemberBar);
+    await tester.tap(
+      find.descendant(of: memberBar, matching: find.byIcon(Icons.add)),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(AddMemberDialog), findsOneWidget);
+    await tester.enterText(find.byType(TextField), 'Taylor');
+    await tester.tap(find.byIcon(Icons.color_lens));
+    await tester.pumpAndSettle();
+    tester
+        .widget<BlockPicker>(find.byType(BlockPicker))
+        .onColorChanged(colormap[2]);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(dialogOk));
+    await waitForWidget(
+      tester,
+      find.descendant(of: memberBar, matching: find.text('Taylor')),
+    );
+
+    final added = await tester.runAsync(() => store.getMembers(id: 'trip'));
+    expect(
+      added!.singleWhere((member) => member.name == 'Taylor').color,
+      colormap[2].toARGB32(),
+    );
+    await tester.tap(find.text('Taylor'));
+    await tester.pumpAndSettle();
+    final dialog = find.byType(MemberDialog);
+    await tester.tap(
+      find.descendant(of: dialog, matching: find.byIcon(Icons.edit)),
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.descendant(of: dialog, matching: find.byType(TextField)),
+      'Jordan',
+    );
+    await tester.tap(find.byIcon(Icons.color_lens));
+    await tester.pumpAndSettle();
+    tester
+        .widget<BlockPicker>(find.byType(BlockPicker))
+        .onColorChanged(colormap[5]);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.check_circle));
+    await waitForWidget(
+      tester,
+      find.descendant(of: dialog, matching: find.byIcon(Icons.edit)),
+    );
+
+    final activitySwitch = find.descendant(
+      of: find.widgetWithText(SwitchListTile, active),
+      matching: find.byType(Switch),
+    );
+    await tester.ensureVisible(activitySwitch);
+    await tester.tap(activitySwitch);
+    await waitForWidget(
+      tester,
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is SwitchListTile &&
+            widget.title is Text &&
+            (widget.title as Text).data == active &&
+            !widget.value,
+      ),
+    );
+    expect(
+      tester
+          .widget<SwitchListTile>(find.widgetWithText(SwitchListTile, active))
+          .value,
+      isFalse,
+    );
+    final renamed = await tester.runAsync(() => store.getMembers(id: 'trip'));
+    final jordan = renamed!.singleWhere((member) => member.name == 'Jordan');
+    expect(jordan.active, isFalse);
+    expect(jordan.color, colormap[5].toARGB32());
+
+    await tester.tap(
+      find.descendant(of: dialog, matching: find.byIcon(Icons.delete)),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text(deleteMemberDialogTitle), findsOneWidget);
+    await tester.tap(find.text(dialogDeleteButton));
+    await waitForWidget(tester, find.text('Sam').hitTestable());
+    final saved = await tester.runAsync(() => store.getMembers(id: 'trip'));
+    expect(
+      saved!.singleWhere((member) => member.id == jordan.id).deleted,
+      isTrue,
+    );
+    expect(find.text('Jordan'), findsNothing);
+  });
+
   test(
     'deleting an unsettled expense preserves history and clears its balance',
     () async {
@@ -869,6 +1388,84 @@ void main() {
     expect(find.text('Trip'), findsOneWidget);
     expect(find.text('Cancelled name'), findsNothing);
     expect(find.byIcon(Icons.image_not_supported), findsOneWidget);
+  });
+
+  testWidgets('blocks member deletion when a balance is outstanding', (
+    tester,
+  ) async {
+    final detail = await prepareDetail(tester);
+    detail.state.item.members.first.balance = 12;
+    await showDetail(tester, detail);
+    await tester.tap(find.text('Alex'));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.descendant(
+        of: find.byType(MemberDialog),
+        matching: find.byIcon(Icons.delete),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text(cannotDeleteNonZeroBalance), findsOneWidget);
+    expect(find.text(deleteMemberDialogTitle), findsNothing);
+    expect(detail.state.item.members.first.deleted, isFalse);
+    await tester.pump(const Duration(seconds: 3));
+  });
+
+  test('custom group photo and member color persist, then the photo can be replaced and removed', () async {
+    final colors = List<Color>.of(colormap);
+    addTearDown(() => colormap.setAll(0, colors));
+    final master = MasterViewCubit(prefs);
+    addTearDown(master.close);
+    await master.stream.firstWhere((state) => state is MasterViewLoaded);
+    master.showItemDialog();
+    master.updateItemTitle('Photo group');
+    master.addMember(1, 'Alex');
+    master.addMember(2, 'Sam');
+    master.showColorPicker(1);
+    master.changeColorMap(colors[4]);
+    master.showImagePicker();
+    final pickerBeforeCancel = master.state;
+    master.setImage(null);
+    expect(master.state, same(pickerBeforeCancel));
+    final initialFile = File('images/image_1.jpg');
+    final cropped = master.stream.firstWhere(
+      (state) => state is MasterViewItemDialogImagePicker && state.image == 0,
+    );
+    master.setImage(CroppedFile(initialFile.path));
+    await cropped;
+    master.dismissImagePicker();
+    expect((await master.addItem()).isSuccess, isTrue);
+
+    final created = (master.state as MasterViewLoaded).items.single;
+    final original = await store.getItem(created.id);
+    expect(original.image, await initialFile.readAsBytes());
+    expect(
+      original.members.firstWhere((member) => member.name == 'Alex').color,
+      colors[4].toARGB32(),
+    );
+
+    final detail = DetailViewCubit(original, masterViewCubit: master);
+    addTearDown(detail.close);
+    await detail.stream.firstWhere((state) => state is DetailViewLoaded);
+    detail.toggleEditMode();
+    final replacement = File('images/image_2.jpg');
+    await detail.changeImage(CroppedFile(replacement.path));
+    await detail.updateItem();
+    await master.fetchData();
+    final updated = await store.getItem(created.id);
+    expect(updated.image, await replacement.readAsBytes());
+
+    await master.deleteItem((master.state as MasterViewLoaded).items.single);
+    expect(
+      await db.getOptional('SELECT id FROM items WHERE id = ?', [created.id]),
+      isNull,
+    );
+    final queued = await db.get(
+      'SELECT state FROM attachments_queue WHERE id = ?',
+      [created.id],
+    );
+    // ignore: experimental_member_use
+    expect(queued['state'], AttachmentState.queuedDelete.index);
   });
 
   testWidgets(

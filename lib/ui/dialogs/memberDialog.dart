@@ -24,25 +24,21 @@ class MemberDialog extends StatelessWidget {
   showDeleteMemberDialog(){
     showDialog(
       context: context,
-      builder: (_) {
-        return BlocProvider.value(
-          value: cubit, 
-          child: CustomDialog(
-            title: deleteMemberDialogTitle,
-            content: Container(
-                padding: const EdgeInsets.all(5),
-                child: Text(
-                  deleteMemberDialogText,
-                  style: TextStyle(fontSize: 20),
-                ),
-              ),
-            rightText: dialogDeleteButton,
-            onConfirmed: () => cubit.deleteMember(),
-          )
-        );
-      }
+      builder: (dialogContext) => CustomDialog(
+        title: deleteMemberDialogTitle,
+        content: Padding(
+          padding: const EdgeInsets.all(5),
+          child: Text(deleteMemberDialogText, style: const TextStyle(fontSize: 20)),
+        ),
+        rightText: dialogDeleteButton,
+        pop: false,
+        onConfirmed: () async {
+          await cubit.deleteMember();
+          if (dialogContext.mounted) Navigator.of(dialogContext).pop(true);
+        },
+      ),
     ).then((value) {
-      if (value) Navigator.of(context).pop();
+      if (value == true && context.mounted) Navigator.of(context).pop();
     });
   }
 
@@ -157,8 +153,9 @@ class MemberDialog extends StatelessWidget {
               contentPadding: const EdgeInsets.only(left: 15, right: 10),
               title: Text(active, style: TextStyle(fontSize: 20, color: textColor)),
               value: member.active,
-              onChanged: (bool value) =>
-                  cubit.setMemberActivity(member, value),
+              onChanged: state.item.owner
+                  ? (value) => cubit.setMemberActivity(member, value)
+                  : null,
             ),
             CheckboxListTile(
               checkboxShape: RoundedRectangleBorder(
@@ -170,7 +167,9 @@ class MemberDialog extends StatelessWidget {
               contentPadding: const EdgeInsets.only(left: 15, right: 5),
               title: Text(thisIsMe, style: TextStyle(fontSize: 20, color: textColor)),
               value: member.email == email, 
-              onChanged: (bool? value) => cubit.setMemberIsMe(member, value ?? false),
+              onChanged: state.item.owner
+                  ? (value) => cubit.setMemberIsMe(member, value ?? false)
+                  : null,
             )
           ],
         ),
@@ -248,7 +247,7 @@ class MemberDialog extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     content(state, member, state.editMode),
-                    buttons(state.editMode, member.balance),
+                    if (state.item.owner) buttons(state.editMode, member.balance),
                   ],
                 ),
               ),

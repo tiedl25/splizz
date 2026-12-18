@@ -40,7 +40,11 @@ class PayoffDialog extends StatelessWidget {
             dismissDialogText,
             style: TextStyle(fontSize: 20),
           ),
-          onConfirmed: () async => await cubit.deleteTransaction(transaction, payoffTransactions: payoffTransactions),
+          pop: false,
+          onConfirmed: () async {
+            await cubit.deleteTransaction(transaction, payoffTransactions: payoffTransactions);
+            if (context.mounted) Navigator.of(context).pop(true);
+          },
         );
       },
     ) as bool?;
@@ -101,14 +105,18 @@ class PayoffDialog extends StatelessWidget {
 
     sheet.appendRow([...List<CellValue>.filled(item.members.length, TextCellValue(''))]); // Empty row before total
 
+    final lastExpenseRow = rows.length + 1;
     sheet.appendRow([
       TextCellValue('Total'),
       TextCellValue(''),
-      FormulaCellValue("SUM(C2:C${rows.length})"),
+      rows.isEmpty
+          ? const IntCellValue(0)
+          : FormulaCellValue("SUM(C2:C$lastExpenseRow)"),
       TextCellValue(''),
       ...item.members.map((m) {
+        if (rows.isEmpty) return const IntCellValue(0);
         String col = String.fromCharCode(65 + 4 + item.members.indexOf(m));
-        return FormulaCellValue("SUM($col${2}:$col${rows.length+1})+SUMIF(D2:D${rows.length+1}, \"${m.name}\",C2:C${rows.length+1})");
+        return FormulaCellValue("SUM($col${2}:$col$lastExpenseRow)+SUMIF(D2:D$lastExpenseRow, \"${m.name}\",C2:C$lastExpenseRow)");
       })
     ]);
 
@@ -353,8 +361,16 @@ class PayoffDialog extends StatelessWidget {
           header: Row(children: [
             Text(payoffDialogTitle),
             const Spacer(),
-            if(state.past) IconButton(
-              onPressed: () => showDismissDialog(payoff, payoffTransactions: transactions).then((value) => value! ? Navigator.of(context).pop() : null),
+            if(state.past && state.item.owner) IconButton(
+              onPressed: () async {
+                final confirmed = await showDismissDialog(
+                  payoff,
+                  payoffTransactions: transactions,
+                );
+                if (confirmed == true && context.mounted) {
+                  Navigator.of(context).pop();
+                }
+              },
               icon: Icon(Icons.delete)
             ),
             IconButton(
@@ -389,7 +405,7 @@ class PayoffDialog extends StatelessWidget {
                 ),
               ),
           ),
-          onConfirmed: !state.past ? () => cubit.addPayoff() : null,
+          onConfirmed: !state.past && state.item.owner ? () => cubit.addPayoff() : null,
           onDismissed: () => cubit.dismissPayoffDialog(),
         );
       },
