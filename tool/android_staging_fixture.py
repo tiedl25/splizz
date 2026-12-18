@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import signal
 import subprocess
+import time
 from urllib.error import HTTPError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, urlopen
@@ -26,11 +27,58 @@ def dotenv_value(value):
     return value.split(" #", 1)[0].strip()
 
 
+class EmulatorNetwork:
+    def __init__(self, device):
+        self.device = device
+        if self.shell("getprop", "ro.kernel.qemu") != "1":
+            raise SystemExit("The network restart test requires an Android emulator.")
+        self.original = {
+            "wifi": self.shell("settings", "get", "global", "wifi_on"),
+            "data": self.shell("settings", "get", "global", "mobile_data"),
+        }
+        if any(state not in ("0", "1") for state in self.original.values()):
+            raise SystemExit("Could not read the emulator's initial network settings.")
+        self.changed = False
+
+    def shell(self, *args):
+        return subprocess.run(
+            ["adb", "-s", self.device, "shell", *args],
+            check=True, capture_output=True, text=True, timeout=8,
+        ).stdout.strip()
+
+    def wait_for_default_network(self, online):
+        deadline = time.monotonic() + 12
+        while time.monotonic() < deadline:
+            for line in self.shell("dumpsys", "connectivity").splitlines():
+                match, _, network = line.strip().partition(":")
+                if match == "Active default network" and network.strip():
+                    if (network.strip() != "none") == online:
+                        return True
+                    break
+            time.sleep(0.25)
+        return False
+
+    def disconnect(self):
+        self.changed = True
+        for transport in self.original:
+            self.shell("svc", transport, "disable")
+        return self.wait_for_default_network(False)
+
+    def restore(self):
+        if not self.changed:
+            return
+        for transport, state in self.original.items():
+            self.shell("svc", transport, "enable" if state == "1" else "disable")
+        self.changed = False
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("device")
     parser.add_argument("ready", type=Path)
+    parser.add_argument("--network-restart", action="store_true")
     args = parser.parse_args()
+    network = EmulatorNetwork(args.device) if args.network_restart else None
     config = dict(
         (key.strip(), dotenv_value(value))
         for line in Path("keys.env").read_text().splitlines()
@@ -114,6 +162,8 @@ def main():
             "target_item_id": item_id, "grant_full_access": False,
         })
 
+        offline_saved = False
+
         class Bridge(BaseHTTPRequestHandler):
             def log_message(self, *_):
                 pass
@@ -141,10 +191,11 @@ def main():
                         "ownerEmail": owner_email, "ownerPassword": owner_password,
                         "group": group_name, "expense": expense_name,
                         "payer": member_names[0],
+                        "id": item_id, "offlineSaved": offline_saved,
                     })
                 elif self.path == "/expense":
                     rows = rest("GET", "transactions", query={
-                        **group_filter, "description": "eq." + expense_name, "select": "id,value",
+                        **group_filter, "select": "id,description,value",
                     })
                     if not rows:
                         self.respond(200, None)
@@ -152,20 +203,51 @@ def main():
                     splits = rest("GET", "operations", query={
                         "transaction_id": "eq." + rows[0]["id"], "select": "value",
                     })
-                    self.respond(200, {"value": rows[0]["value"], "splits": [row["value"] for row in splits]})
+                    self.respond(200, {
+                        "count": len(rows), "id": rows[0]["id"],
+                        "description": rows[0]["description"],
+                        "value": rows[0]["value"], "splits": [row["value"] for row in splits],
+                    })
                 else:
                     self.respond(404, None)
 
             def do_POST(self):
+                nonlocal offline_saved
                 if not self.authorized():
                     return
-                if self.path != "/open":
+                if network and self.path in ("/network-off", "/network-on"):
+                    if self.path == "/network-off":
+                        changed = network.disconnect()
+                    else:
+                        network.restore()
+                        changed = network.wait_for_default_network(True)
+                    self.respond(200 if changed else 503, changed)
+                    return
+                if self.path == "/offline-saved":
+                    offline_saved = True
+                    self.respond(200, True)
+                    return
+                if self.path == "/revoke-member":
+                    grant_filter = {**group_filter, "user_email": "eq." + reader_email,
+                                    "full_access": "eq.false"}
+                    grants = rest("GET", "shared", query={**grant_filter, "select": "id"})
+                    if len(grants) != 1:
+                        self.respond(409, None)
+                        return
+                    rest("DELETE", "shared", query={**grant_filter, "id": "eq." + grants[0]["id"]})
+                    self.respond(200, not rest("GET", "shared", query=grant_filter))
+                    return
+                prefixes = {
+                    "/open": "splizz://de.tmc.splizz",
+                    "/open-https": "https://tmc.tiedl.rocks/splizz",
+                }
+                if self.path not in prefixes:
                     self.respond(404, None)
                     return
                 result = subprocess.run(
                     ["adb", "-s", args.device, "shell", "am", "start", "-a",
                      "android.intent.action.VIEW", "-d",
-                     "splizz://de.tmc.splizz?id=" + invitation, "-p", "de.tmc.splizz.devicecheck"],
+                     prefixes[self.path] + "?id=" + invitation, "-p", "de.tmc.splizz.devicecheck"],
                     capture_output=True, text=True, timeout=15,
                 )
                 opened = result.returncode == 0 and "Error:" not in result.stdout + result.stderr
@@ -175,10 +257,14 @@ def main():
             args.ready.write_text(f"{server.server_port} {bridge_key}\n")
             server.serve_forever()
     finally:
-        for table in ("operations", "transactions", "members"):
-            rest("DELETE", table, query=group_filter)
-        rest("DELETE", "items", query={"id": "eq." + item_id})
-        rest("DELETE", "shared", query=group_filter)
+        try:
+            if network:
+                network.restore()
+        finally:
+            for table in ("operations", "transactions", "members"):
+                rest("DELETE", table, query=group_filter)
+            rest("DELETE", "items", query={"id": "eq." + item_id})
+            rest("DELETE", "shared", query=group_filter)
 
 
 if __name__ == "__main__":

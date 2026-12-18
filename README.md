@@ -168,12 +168,46 @@ exported as described below, run:
 
 ```sh
 bash tool/test_android_staging.sh emulator-5554
+bash tool/test_android_staging.sh emulator-5554 --https
+bash tool/test_android_staging.sh emulator-5554 --offline-restart
+bash tool/test_android_staging.sh emulator-5554 --network-restart
+bash tool/test_android_staging.sh emulator-5554 --expired-session
+bash tool/test_android_staging.sh emulator-5554 --revoke-member
 ```
 
 The runner creates a dev-only group and a reusable invitation, opens the link
 through Android, and verifies that the owner can see the member's expense after
 sync. It removes the fixture on exit. The test receives credentials through a
 temporary loopback connection, and the APK contains only the bridge token.
+
+The `--https` run delivers the public share URL to the test APK before its
+first Flutter screen. The member signs in and accepts the pending invitation
+without opening the link again. The Android intent targets the test package,
+so verification of the published app's domain association is separate.
+
+The `--offline-restart` run disconnects PowerSync, adds an expense through the
+UI, and checks that Supabase has received nothing. The runner force-stops the
+isolated test package between two instrumentation runs. The second run reopens
+the on-disk expense, splits, and upload queue before reconnecting, then checks
+that the owner sees one synced expense.
+
+The emulator-only `--network-restart` run disables Wi-Fi and mobile data and
+waits for Android to report no default network. It edits an existing expense,
+force-stops the test app, and checks that the signed-in member can still see
+the queued edit after restarting offline. After restoring networking, it
+checks the same expense ID, the new splits, and the owner's UI. The fixture
+restores the original network settings when the runner exits.
+
+The `--expired-session` run uses the same restart sequence and marks the
+reopened client's session expired while the edit is still queued. It
+verifies that Supabase refreshes the same member's session and that the
+successful edit upload uses the refreshed token. The dev project's token
+lifetime settings stay in place.
+
+The `--revoke-member` run queues an expense edit while PowerSync is
+disconnected, removes the member's grant, then reconnects. It waits for the
+upload queue to drain, verifies the group disappears from the member's list,
+and checks that the owner still sees the original expense and splits.
 
 The Flutter suite also compares screenshots of the expanded expense editor,
 the photo-less group editor, and the share dialog at 360 logical pixels wide
