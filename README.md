@@ -162,3 +162,42 @@ bash tool/test_android_device.sh emulator-5554
 Pass the emulator ID reported by `flutter devices`. The same command runs on a CI
 runner with a booted emulator and the Flutter and Android SDKs. The suite inserts
 its own gallery image and removes it when the run finishes.
+
+## Live dev-backend test
+
+This opt-in suite uses the existing Supabase and PowerSync debug settings in
+`keys.env`. It needs two distinct, email-confirmed password accounts in that
+Supabase project. Use disposable accounts without MFA. Set the following
+environment variables in your shell or CI secret store:
+
+| Variable | Value |
+| --- | --- |
+| `SPLIZZ_STAGING_OWNER_EMAIL` | Owner account email |
+| `SPLIZZ_STAGING_OWNER_PASSWORD` | Owner account password |
+| `SPLIZZ_STAGING_READER_EMAIL` | Limited-access test account email |
+| `SPLIZZ_STAGING_READER_PASSWORD` | Limited-access test account password |
+
+Run from the project root on a Flutter host with the native PowerSync runtime:
+
+```sh
+bash tool/test_staging.sh
+```
+
+The test seeds an offline expense in a temporary local database, uses the app's
+sign-in migration, and injects one transient error during the upload. It checks
+that PowerSync retries and that a limited-access member receives the owner's
+edit and can add or edit expenses and their splits. It also checks that
+non-members cannot add or edit expenses and that deleting expenses requires
+full access. It checks isolation against a second group and verifies that
+revoking a grant removes access in Supabase and on the synced device database.
+It also verifies that a member can rejoin through a reusable invitation and
+that a repeated claim preserves the existing grant. Apply the
+[reusable invitation migration](supabase/migrations/20261217000100_restore_reusable_invitation_links.sql)
+to the dev database before running this check.
+The fixture groups have unique IDs and the test removes its own rows during
+cleanup. If a run is interrupted, look for the
+`Staging sync fixture` group under the disposable owner account.
+
+Keep the test passwords in the environment. The app bundles `keys.env`, so it
+should contain only the existing client configuration. The runner is separate
+from the offline suite and its coverage baseline.
