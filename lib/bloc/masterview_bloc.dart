@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math';
 
 import 'package:app_links/app_links.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:image_cropper/image_cropper.dart';
@@ -17,46 +18,50 @@ import 'package:splizz/resources/strings.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 class MasterViewCubit extends Cubit<MasterViewState> {
-  bool _initialLinkProcessed = false;
+  StreamSubscription<Uri>? _incomingLinks;
+  StreamSubscription<Object?>? _joinedGroups;
 
   MasterViewCubit(SharedPreferences sharedPreferences) : super(MasterViewLoading(sharedPreferences: sharedPreferences)) {
     if (!checkAuth()) {
       return;
     }
-    //DatabaseHelper.instance.deleteLocalDatabase();
     fetchData();
-    //recover();
-    //handleIncomingLinks();
-  }
-
-  void recover() async {
-    final items = await DatabaseHelper.instance.getItems();
-    for (Item item in items) {
-      final i = await DatabaseHelper.instance.getItem(item.id);
-      await DatabaseHelper.instance.insertItem(i);
-    }
-    final newState = MasterViewLoaded(
-      items: items, 
-      balance: await DatabaseHelper.instance.getUserBalance(),
-      sharedPreferences: state.sharedPreferences
-    );
-
-    emit(newState);
   }
 
   Future<void> fetchData() async {
     emit(MasterViewLoading(sharedPreferences: state.sharedPreferences));
+    final loaded = await _readGroups();
+    if (isClosed) return;
+    handleIncomingLinks();
+    emit(loaded);
+  }
+
+  Future<MasterViewLoaded> _readGroups() async {
     final items = await DatabaseHelper.instance.getItems();
     final balance = items.length > 0 ? items.fold<double>(0.0, (previousValue, element) => previousValue + (element.balance!)) : null;
     
-    final newState = MasterViewLoaded(
+    return MasterViewLoaded(
       items: items, 
       balance: balance,
       sharedPreferences: state.sharedPreferences
     );
-    
-    handleIncomingLinks();
-    emit(newState);
+  }
+
+  Future<void> _watchJoinedGroups() async {
+    final db = await DatabaseHelper.instance.database;
+    if (isClosed || _joinedGroups != null) return;
+    _joinedGroups = db.watch('SELECT id FROM items').asyncMap((rows) async {
+      final previous = state;
+      if (previous is! MasterViewLoaded) return;
+      final syncedIds = rows.map((row) => row['id']).toSet();
+      if (setEquals(syncedIds, previous.items.map((item) => item.id).toSet())) {
+        return;
+      }
+      final loaded = await _readGroups();
+      if (!isClosed && identical(previous, state)) emit(loaded);
+    }).listen((_) {}, onError: (Object error) {
+      debugPrint('Could not refresh synced groups: $error');
+    });
   }
 
   void showInvitationDialog(String? permissionId) {
@@ -73,37 +78,37 @@ class MasterViewCubit extends Cubit<MasterViewState> {
   }
 
   void handleIncomingLinks() {
+    if (_incomingLinks != null) return;
     final appLinks = AppLinks();
+    _incomingLinks = appLinks.uriLinkStream.listen(
+      _handleInvitationLink,
+      onError: (Object error) => debugPrint('Could not read invitation link: $error'),
+    );
+    unawaited(appLinks.getInitialLink().then<void>(_handleInvitationLink,
+        onError: (Object error) => debugPrint('Could not read initial invitation link: $error')));
+  }
 
-    if (!_initialLinkProcessed) {
-      appLinks.getInitialLink().then((Uri? uri) async {
-        if (uri != null) showInvitationDialog(uri.queryParameters['id']);
-      });
-      _initialLinkProcessed = true;
+  void _handleInvitationLink(Uri? uri) {
+    if (uri == null || isClosed || state is MasterViewInvitationDialog) return;
+    final supported = (uri.scheme == 'splizz' && uri.host == 'de.tmc.splizz') ||
+        (uri.scheme == 'https' && uri.host == 'tmc.tiedl.rocks' && uri.path == '/splizz');
+    final permissionId = uri.queryParameters['id'];
+    if (supported && permissionId != null && permissionId.isNotEmpty) {
+      showInvitationDialog(permissionId);
     }
+  }
 
-    appLinks.uriLinkStream.listen((Uri? uri) async {
-      if (uri != null) {
-        if (state.runtimeType == MasterViewInvitationDialog) {
-          return;
-        }
-
-        showInvitationDialog(uri.queryParameters['id']);
-      }
-    }, onError: (err) {
-      print('Error occurred: $err');
-    });
+  @override
+  Future<void> close() async {
+    await _incomingLinks?.cancel();
+    await _joinedGroups?.cancel();
+    return super.close();
   }
 
   Future<void> acceptInvitation() async {
     final id = (state as MasterViewInvitationDialog).permissionId;
     final result = await DatabaseHelper.instance.confirmPermission(id);
-    if (result.isSuccess) {
-      final newState = MasterViewLoading(sharedPreferences: state.sharedPreferences);
-      emit(newState);
-
-      fetchData();
-    } else {
+    if (!result.isSuccess) {
       final newState = MasterViewShowSnackBar(
         sharedPreferences: state.sharedPreferences, 
         message: result.message!
@@ -111,6 +116,8 @@ class MasterViewCubit extends Cubit<MasterViewState> {
 
       emit(newState);
     }
+    await fetchData();
+    if (result.isSuccess) await _watchJoinedGroups();
   }
 
   void declineInvitation() {

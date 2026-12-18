@@ -883,6 +883,34 @@ void main() {
     ]);
   });
 
+  testWidgets(
+    'an initial App Links invitation opens the correct group invitation',
+    (tester) async {
+      const channel = MethodChannel('com.llfbandit.app_links/messages');
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+        call,
+      ) async {
+        if (call.method != 'getInitialLink') return null;
+        return 'splizz://de.tmc.splizz?id=invitation-42';
+      });
+      final master = MasterViewCubit(prefs);
+      addTearDown(master.close);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: BlocProvider.value(value: master, child: MasterView()),
+        ),
+      );
+      await waitForWidget(tester, find.text(invitedToSplizz2));
+      expect(
+        (master.state as MasterViewInvitationDialog).permissionId,
+        'invitation-42',
+      );
+      await tester.tap(find.text(dialogCancel));
+      await waitForWidget(tester, find.text(noItemsInList));
+      expect(find.text(invitedToSplizz2), findsNothing);
+    },
+  );
+
   for (final fullAccess in [true, false]) {
     test(
       fullAccess
@@ -962,6 +990,119 @@ void main() {
       },
     );
   }
+
+  for (final (scenario, email, expired, claimed, message) in [
+    ('valid', 'alex@example.com', false, false, null),
+    ('expired', 'alex@example.com', true, false, notAuthorized),
+    ('wrong account', 'someone@example.com', false, false, notAuthorized),
+    ('already accepted', 'alex@example.com', false, true, itemAlreadyAdded),
+  ]) {
+    testWidgets('invitation from a link handles the $scenario case', (
+      tester,
+    ) async {
+      await tester.runAsync(() async {
+        await startLocalSignedInSession();
+        await db.execute(
+          'INSERT INTO items (name, image, timestamp, id) VALUES (?, ?, ?, ?)',
+          Item(
+            id: 'invited-trip',
+            name: 'Invited group',
+          ).toMap().values.toList(),
+        );
+        await db.execute(
+          'INSERT INTO shared (id, item_id, user_email, user_id, full_access, expiration_date) VALUES (?, ?, ?, ?, ?, ?)',
+          [
+            'invitation',
+            'invited-trip',
+            email,
+            claimed ? 'alex' : null,
+            0,
+            claimed
+                ? null
+                : DateTime.now()
+                      .toUtc()
+                      .add(Duration(days: expired ? -1 : 1))
+                      .toIso8601String(),
+          ],
+        );
+      });
+      const channel = MethodChannel('com.llfbandit.app_links/messages');
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+        call,
+      ) async {
+        if (call.method != 'getInitialLink') return null;
+        return 'https://tmc.tiedl.rocks/splizz?id=invitation';
+      });
+      await tester.pumpWidget(MyApp(sharedPreferences: prefs));
+      await waitForWidget(tester, find.text(invitedToSplizz2));
+      final master = tester
+          .element(find.byType(MasterView, skipOffstage: false))
+          .read<MasterViewCubit>();
+      final confirm = tester.widget<CupertinoButton>(
+        find.widgetWithText(CupertinoButton, dialogOk),
+      );
+      await tester.runAsync(() async {
+        final refreshed = master.stream.firstWhere(
+          (state) => state is MasterViewLoaded,
+        );
+        confirm.onPressed!();
+        await refreshed.timeout(const Duration(seconds: 5));
+      });
+      await tester.pumpAndSettle();
+      if (message != null) {
+        expect(find.text(message), findsOneWidget);
+        await tester.pump(const Duration(seconds: 6));
+      } else {
+        expect(find.text('Invited group'), findsOneWidget);
+      }
+      final grant = await tester.runAsync(
+        () => db.get("SELECT * FROM shared WHERE id = 'invitation'"),
+      );
+      expect(grant?['user_id'], message == null || claimed ? 'alex' : null);
+      expect(
+        grant?['expiration_date'],
+        message == null || claimed ? isNull : isNotNull,
+      );
+      expect(grant?['full_access'], 0);
+      expect(find.text(invitedToSplizz2), findsNothing);
+      expect(master.state, isA<MasterViewLoaded>());
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
+  testWidgets('a newly joined group appears when its PowerSync rows arrive', (
+    tester,
+  ) async {
+    await tester.runAsync(startLocalSignedInSession);
+    const channel = MethodChannel('com.llfbandit.app_links/messages');
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+      call,
+    ) async {
+      return call.method == 'getInitialLink'
+          ? 'splizz://de.tmc.splizz?id=delayed-link'
+          : null;
+    });
+    await tester.pumpWidget(MyApp(sharedPreferences: prefs));
+    await waitForWidget(tester, find.text(invitedToSplizz2));
+    final confirm = tester.widget<CupertinoButton>(
+      find.widgetWithText(CupertinoButton, dialogOk),
+    );
+    await tester.runAsync(() async => confirm.onPressed!());
+    await waitForWidget(tester, find.text(noItemsInList));
+    expect(find.text('Newly synced group'), findsNothing);
+
+    await tester.runAsync(
+      () => db.execute(
+        'INSERT INTO items (name, image, timestamp, id) VALUES (?, ?, ?, ?)',
+        Item(
+          id: 'delayed-group',
+          name: 'Newly synced group',
+        ).toMap().values.toList(),
+      ),
+    );
+    await waitForWidget(tester, find.text('Newly synced group').hitTestable());
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets(
     'members without full access can add and edit expenses but cannot manage the group',
