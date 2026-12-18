@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:io';
 import 'package:collection/collection.dart';
 import 'package:flutter/foundation.dart';
-import 'package:path/path.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:path/path.dart' as path;
 import 'package:powersync/powersync.dart';
@@ -69,44 +68,61 @@ class DatabaseHelper {
     return db;
   }
 
-  Future<void> login() async {
-    PowerSyncDatabase db = await instance.database;
+  Future<void> login({
+    Future<void> Function(PowerSyncDatabase db)? synchronize,
+  }) async {
+    final account = currentUser;
+    if (account == null) throw StateError('Sign in before importing offline data');
+    final db = await database;
 
-    List<Item> items = await getItems();
-    List<Member> members = await getMembers(sort: false);
-    members
-        .where((member) => member.email == "thisIsMe")
-        .forEach((member) => member.email = currentUser?.email);
-    List<Transaction> transactions = await getTransactions();
-    List<Operation> operations = await getOperations(sort: false);
-    await db.disconnectAndClear();
+    // Preserve the offline ledger until the synced copy is queued successfully.
+    await db.disconnectAndClear(clearLocal: false);
+    await db.updateSchema(localSchema);
+    final items = await getItems(db: db);
+    final members = await getMembers(sort: false, db: db);
+    for (final member in members.where((member) => member.email == 'thisIsMe')) {
+      member.email = account.email;
+    }
+    final transactions = await getTransactions(db: db);
+    final operations = await getOperations(sort: false, db: db);
+
     await db.updateSchema(schema);
-
-    // Connect to PowerSync when the user is signed in
-    final connector = BackendConnector();
-    await db.connect(connector: connector);
-    await db.waitForFirstSync();
-      
-    await attachmentQueue.startSync();
-    await waitForAttachmentSync(db).timeout(
-      const Duration(seconds: 10),
-      onTimeout: () {
-        logger.warning('Timed out while waiting for attachment sync during login.');
-      },
-    );
-
-    await uploadAllData(
+    try {
+      await (synchronize ?? _syncAfterLogin)(db);
+      await _migrateOfflineData(
+        db,
         items: items,
         members: members,
         transactions: transactions,
-        operations: operations);
+        operations: operations,
+        accountId: account.id,
+        accountEmail: account.email,
+      );
+    } catch (_) {
+      await attachmentQueue.stopSyncing();
+      await db.disconnectAndClear(clearLocal: false);
+      await db.updateSchema(localSchema);
+      rethrow;
+    }
+  }
+
+  Future<void> _syncAfterLogin(PowerSyncDatabase db) async {
+    await connectToDatabase(db);
+    await db.waitForFirstSync();
+    await attachmentQueue.startSync();
+    try {
+      await waitForAttachmentSync(db, timeout: const Duration(seconds: 10));
+    } on TimeoutException {
+      logger.warning('Timed out while waiting for attachment sync during login.');
+    }
   }
 
   Future<void> waitForAttachmentSync(
     PowerSyncDatabase db, {
     Duration pollInterval = const Duration(milliseconds: 250),
+    Duration? timeout,
   }) async {
-
+    final elapsed = Stopwatch()..start();
     while (true) {
       final rows = await db.getAll(
         'SELECT id, image FROM items WHERE image IS NOT NULL',
@@ -131,26 +147,30 @@ class DatabaseHelper {
         return;
       }
 
-      await Future.delayed(pollInterval);
+      final remaining = timeout == null ? null : timeout - elapsed.elapsed;
+      if (remaining != null && remaining <= Duration.zero) {
+        throw TimeoutException('Attachments are unavailable', timeout);
+      }
+      await Future.delayed(
+        remaining != null && remaining < pollInterval ? remaining : pollInterval,
+      );
     }
   }
 
-  Future<void> uploadAllData(
-      {List<Item> items = const [],
-      List<Member> members = const [],
-      List<Transaction> transactions = const [],
-      List<Operation> operations = const []}) async {
-    PowerSyncDatabase db = await instance.database;
-
-    List<User> permissions = [];
-    for (var item in items) {
-      permissions.add(User(
-        itemId: item.id,
-        userId: userId,
-        userEmail: currentUser!.email,
-        expirationDate: null,
-      ));
-    }
+  Future<void> _migrateOfflineData(
+    PowerSyncDatabase db, {
+    required List<Item> items,
+    required List<Member> members,
+    required List<Transaction> transactions,
+    required List<Operation> operations,
+    required String accountId,
+    required String? accountEmail,
+  }) async {
+    final permissions = [
+      for (final item in items)
+        User(itemId: item.id, userId: accountId, userEmail: accountEmail,
+            fullAccess: true),
+    ];
 
     await Future.wait(items.map((item) async {
       if (item.image != null)
@@ -177,11 +197,21 @@ class DatabaseHelper {
       operations.map((operation) => operation.toMap().values.toList()).toList(),
     ];
 
-    await db.executeBatch(sql[0], parameterSets[0]);
-    await db.executeBatch(sql[1], parameterSets[1]);
-    await db.executeBatch(sql[2], parameterSets[2]);
-    await db.executeBatch(sql[3], parameterSets[3]);
-    await db.executeBatch(sql[4], parameterSets[4]);
+    await db.writeTransaction((tx) async {
+      for (var index = 0; index < sql.length; index++) {
+        await tx.executeBatch(sql[index], parameterSets[index]);
+      }
+      for (final (table, ids) in [
+        ('inactive_local_operations', operations.map((row) => row.id)),
+        ('inactive_local_transactions', transactions.map((row) => row.id)),
+        ('inactive_local_members', members.map((row) => row.id)),
+        ('inactive_local_items', items.map((row) => row.id)),
+      ]) {
+        await tx.executeBatch('DELETE FROM $table WHERE id = ?', [
+          for (final id in ids) [id],
+        ]);
+      }
+    });
   }
 
   Future<void> logout() async {
@@ -242,28 +272,6 @@ class DatabaseHelper {
       await imagesDir.delete(recursive: true);
       logger.info('Successfully deleted local images directory.');
     }
-  }
-
-  Future<void> deleteLocalDatabase() async {
-    Directory documentsDirectory = await getApplicationSupportDirectory();
-    String path = join(documentsDirectory.path, _databaseName);
-    final file = File(path);
-    if (await file.exists()) {
-      await file.delete();
-    }
-    _database = null;
-  }
-
-  Future<void> delete() async {
-    Directory documentsDirectory = await getApplicationSupportDirectory();
-    String path = join(documentsDirectory.path, _databaseName);
-    final file = File(path);
-    if (await file.exists()) {
-      await file.delete();
-    }
-    _database = null;
-
-    await Future.wait((await getItems()).map((item) => deleteItemImage(item.id)));
   }
 
   Future<List<Item>> getItems({dynamic db}) async {
@@ -830,7 +838,7 @@ class DatabaseHelper {
     PowerSyncDatabase db,
     String id,
   ) async {
-    final item = await db.get(
+    final item = await db.getOptional(
       'SELECT id, image FROM items WHERE id = ?',
       [id],
     );
