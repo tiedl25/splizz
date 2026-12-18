@@ -1675,6 +1675,118 @@ void main() {
     },
   );
 
+  Future<void>? goldenFonts;
+
+  Future<void> pumpVisualScreen(WidgetTester tester, Widget screen) async {
+    await tester.runAsync(
+      () => goldenFonts ??= Future.wait([
+        (FontLoader('Golden Roboto')..addFont(
+              File('test/support/fonts/Roboto-Regular.ttf')
+                  .readAsBytes()
+                  .then(ByteData.sublistView),
+            ))
+            .load(),
+        (FontLoader(
+          'MaterialIcons',
+        )..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'))).load(),
+      ]),
+    );
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 800);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    await tester.pumpWidget(
+      RepaintBoundary(
+        key: const ValueKey('visual screen'),
+        child: MaterialApp(
+          debugShowCheckedModeBanner: false,
+          theme: lightTheme.copyWith(
+            textTheme: lightTheme.textTheme.apply(fontFamily: 'Golden Roboto'),
+            primaryTextTheme: lightTheme.primaryTextTheme.apply(
+              fontFamily: 'Golden Roboto',
+            ),
+          ),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(textScaler: TextScaler.linear(1.4)),
+            child: child!,
+          ),
+          home: screen,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('visual checkpoint: expanded expense editor at narrow width', (
+    tester,
+  ) async {
+    final detail = await prepareDetail(tester);
+    final editor = TransactionDialogCubit(detail, detail.state.item);
+    addTearDown(editor.close);
+    final state = editor.state as TransactionDialogLoaded;
+    addTearDown(state.descriptionController.dispose);
+    addTearDown(state.currencyController.dispose);
+    state.descriptionController.text = 'Dinner';
+    state.currencyController.text = '24,00';
+    state.date[2] = DateTime(2025, 6, 12);
+    editor.changePayer(0);
+    editor.updateTransactionValue('24,00');
+    final expanding = editor.showMore();
+    await tester.pump(const Duration(milliseconds: 100));
+    await expanding;
+    await pumpVisualScreen(
+      tester,
+      BlocProvider.value(value: editor, child: const TransactionDialog()),
+    );
+    expect(find.byType(ExtendedContent), findsOneWidget);
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
+    await expectLater(
+      find.byKey(const ValueKey('visual screen')),
+      matchesGoldenFile('goldens/expense-editor-narrow.png'),
+    );
+  });
+
+  testWidgets('visual checkpoint: photo-less group editor at narrow width', (
+    tester,
+  ) async {
+    final detail = await prepareDetail(tester);
+    await pumpVisualScreen(
+      tester,
+      BlocProvider.value(value: detail, child: const DetailView()),
+    );
+    await tester.tap(find.byIcon(Icons.edit));
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.image), findsOneWidget);
+    await expectLater(
+      find.byKey(const ValueKey('visual screen')),
+      matchesGoldenFile('goldens/group-editor-narrow.png'),
+    );
+  });
+
+  testWidgets('visual checkpoint: share dialog at narrow width', (
+    tester,
+  ) async {
+    final detail = await prepareDetail(tester);
+    await tester.runAsync(() async {
+      await startLocalSignedInSession();
+      await detail.fetchData();
+    });
+    await pumpVisualScreen(
+      tester,
+      BlocProvider.value(value: detail, child: const DetailView()),
+    );
+    await tester.tap(find.byIcon(Icons.share));
+    await tester.pumpAndSettle();
+    expect(find.byType(ShareDialog), findsOneWidget);
+    await expectLater(
+      find.byKey(const ValueKey('visual screen')),
+      matchesGoldenFile('goldens/share-dialog-narrow.png'),
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('a group without a photo can enter and cancel edit mode', (
     tester,
   ) async {
