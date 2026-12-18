@@ -5,6 +5,8 @@ plugins {
 
 def deviceTestBuild = System.getenv("SPLIZZ_DEVICE_TEST") == "1"
 
+def collectDeviceCoverage = deviceTestBuild && System.getenv("SPLIZZ_DEVICE_COVERAGE") == "1"
+
 def localProperties = new Properties()
 def localPropertiesFile = rootProject.file('local.properties')
 if (localPropertiesFile.exists()) {
@@ -78,4 +80,12 @@ flutter {
 
 android {
     namespace 'de.tmc.splizz'
+}
+
+// Patrol's VM collector needs a separate instrumentation process after test discovery.
+if (collectDeviceCoverage) {
+    android.testOptions.execution = "ANDROIDX_TEST_ORCHESTRATOR"
+    dependencies {
+        androidTestUtil "androidx.test:orchestrator:1.5.1"
+    }
 }

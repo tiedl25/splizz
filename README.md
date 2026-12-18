@@ -180,6 +180,34 @@ the photo-less group editor, and the share dialog at 360 logical pixels wide
 and 140% text size. Review intentional visual changes before updating them with
 `flutter test --update-goldens test/offline_app_test.dart --plain-name 'visual checkpoint'`.
 
+## Dart coverage baseline
+
+Run the regular Flutter suite and the three Android Patrol flows on the same
+source revision, then merge the Dart line hits:
+
+```sh
+bash tool/test_coverage.sh emulator-5554
+```
+
+The merged LCOV report is generated at `build/test-coverage/combined.info`.
+The regular suite and each Android flow also have their own report in that
+directory. Lines exercised by several suites count once in the combined report.
+
+| Suite | Passing tests | Dart lines covered |
+| --- | ---: | ---: |
+| Flutter unit, widget, and local integration | 132 | 3,639 / 3,797 (95.8%) |
+| Flutter plus Android gallery, camera, and sharing | 135 | 3,697 / 3,798 (97.3%) |
+| Flutter, Android, live dev backend, and simulated release startup | 138 | 3,718 / 3,798 (97.9%) |
+
+The test count lists distinct tests. The simulated release run reuses the
+startup tests from the Flutter suite and adds one release-only editor test.
+
+The baseline counts Dart source lines reported by the coverage tools. The
+Android tests run on API 36. Sign-in recovery, storage, and sync retry tests use a
+temporary PowerSync database and simulated service responses. Verification of
+deployed PowerSync sync and Supabase policies requires an isolated staging
+backend and test accounts.
+
 ## Live dev-backend test
 
 This opt-in suite uses the existing Supabase and PowerSync debug settings in
@@ -218,3 +246,26 @@ cleanup. If a run is interrupted, look for the
 Keep the test passwords in the environment. The app bundles `keys.env`, so it
 should contain only the existing client configuration. The runner is separate
 from the offline suite and its coverage baseline.
+
+To include the live Dart paths in a separate report, run these commands after
+the Flutter and Android coverage run on the same source revision. The startup
+test can also exercise the non-debug startup and editor controls with a simulated Play Store.
+
+```sh
+bash tool/test_staging.sh --coverage --coverage-path=build/test-coverage/staging.info
+flutter test --dart-define=SPLIZZ_SIMULATE_RELEASE=true --coverage \
+  --coverage-path=build/test-coverage/release-startup.info \
+  test/app_startup_test.dart test/offline_app_test.dart \
+  --name 'fresh startup|startup update|startup continues|release group and expense buttons'
+python3 tool/merge_line_coverage.py build/test-coverage/with-staging.info \
+  build/test-coverage/combined.info build/test-coverage/staging.info \
+  build/test-coverage/release-startup.info
+```
+
+The browser smoke test covers the web database name and auth redirect. The
+Flutter Chrome runner did not produce an LCOV report for this test.
+
+```sh
+flutter test --platform chrome test/app_startup_test.dart \
+  --plain-name 'browser uses a web database name'
+```
