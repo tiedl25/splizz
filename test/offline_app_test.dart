@@ -1025,6 +1025,52 @@ void main() {
     },
   );
 
+  testWidgets('a link-plugin error does not block the next valid invitation', (
+    tester,
+  ) async {
+    const messages = MethodChannel('com.llfbandit.app_links/messages');
+    const events = 'com.llfbandit.app_links/events';
+    const codec = StandardMethodCodec();
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(messages, (call) async {
+      if (call.method == 'getInitialLink') {
+        throw PlatformException(code: 'initial_link_unavailable');
+      }
+      return null;
+    });
+    final master = MasterViewCubit(prefs);
+    addTearDown(master.close);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: BlocProvider.value(value: master, child: MasterView()),
+      ),
+    );
+    await waitForWidget(tester, find.text(noItemsInList));
+
+    await messenger.handlePlatformMessage(
+      events,
+      codec.encodeErrorEnvelope(code: 'link_event_unavailable'),
+      null,
+    );
+    await messenger.handlePlatformMessage(
+      events,
+      codec.encodeSuccessEnvelope('https://example.com/splizz?id=ignored'),
+      null,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text(invitedToSplizz2), findsNothing);
+    expect(find.text(noItemsInList), findsOneWidget);
+
+    await messenger.handlePlatformMessage(
+      events,
+      codec.encodeSuccessEnvelope('https://tmc.tiedl.rocks/splizz?id=valid'),
+      null,
+    );
+    await waitForWidget(tester, find.text(invitedToSplizz2));
+    expect((master.state as MasterViewInvitationDialog).permissionId, 'valid');
+    expect(tester.takeException(), isNull);
+  });
+
   for (final fullAccess in [true, false]) {
     test(
       fullAccess
