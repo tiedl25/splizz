@@ -52,7 +52,7 @@ class Item{
 
       t.addOperation(Operation(value: t.value, memberId: newMembers[associatedId].id, itemId: this.id, transactionId: t.id));
     }
-    t.operations.sort((a,b) => b.value.compareTo(a.value));
+    t.sortOperations();
 
     //members = newMembers;
   }

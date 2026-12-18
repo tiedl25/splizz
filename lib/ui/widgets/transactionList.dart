@@ -110,7 +110,7 @@ class TransactionList extends StatelessWidget {
       onPressed: () => showTransactionEditDialog(item, transaction, context),
     );
 
-    if (transaction.deleted) {
+    if (transaction.deleted || !item.owner) {
       return Container(
         key: ValueKey(transaction.id),
         margin: const EdgeInsets.only(bottom: 5),
@@ -274,6 +274,8 @@ class _SearchPayoffTile extends StatelessWidget {
   }
 }
 
+/// Retained for the expandable settlement layout that shows its expenses inline.
+/// The transaction list currently uses [PayoffTile] for settlement rows.
 class PayoffExpansionListTile extends StatelessWidget {
   const PayoffExpansionListTile({
     super.key,
@@ -376,7 +378,7 @@ class PayoffExpansionListTile extends StatelessWidget {
                 while (payoffExController[index].length <= i) {
                   payoffExController[index].add(TransactionTileController());
                 }
-        
+
                 Transaction transaction = transactions[transactions.length - 1 - i];
                 return Container(
                   margin: EdgeInsets.only(bottom: i != transactions.length - 1 ? 5 : 0, left: 0, right: 0),
@@ -384,8 +386,8 @@ class PayoffExpansionListTile extends StatelessWidget {
                     controller: payoffExController[index][i],
                     groupControllers: payoffExController[index],
                     item: item,
-                    transaction: transaction, 
-                    context: context, 
+                    transaction: transaction,
+                    context: context,
                     onPressed: onEditPressed,
                   ),
                 );

@@ -30,13 +30,13 @@ class TransactionDialogCubit extends Cubit<TransactionDialogState> {
       transaction: transaction,
       cubit: detailViewCubit,
       item: item,
-      memberSelection: item.members.map((m) => transaction.operations.sublist(1).any((op) => op.memberId == m.id) ? true : false).toList(),
-      memberBalances: item.members.map((m) => 
-        transaction.operations.sublist(1).firstWhere((op) => op.memberId == m.id, orElse: () => Operation(memberId: m.id, value: 0.0)).value.abs()
+      memberSelection: item.members.where((m) => !m.deleted).map((m) => transaction.operations.skip(1).any((op) => op.memberId == m.id) ? true : false).toList(),
+      memberBalances: item.members.where((m) => !m.deleted).map((m) =>
+        transaction.operations.skip(1).firstWhere((op) => op.memberId == m.id, orElse: () => Operation(memberId: m.id, value: 0.0)).value * -1
       ).toList(),
       involvedMembers: [],//transaction.operations.sublist(1).map((op) => {"id": op.memberId, "balance": op.value, "listId": item.members.indexWhere((m) => m.id == op.memberId)}).toList(),
       date: [today, yesterday, transaction.date],
-      selection: item.members.indexWhere((m) => m.id == transaction.memberId),
+      selection: item.members.where((m) => !m.deleted).toList().indexWhere((m) => m.id == transaction.memberId),
       sum: transaction.value,
       descriptionController: TextEditingController(text: transaction.description),
       currencyController: CurrencyTextFieldController(
@@ -76,10 +76,18 @@ class TransactionDialogCubit extends Cubit<TransactionDialogState> {
     emit(newState);
 
     await Future.delayed(const Duration(milliseconds: 100), () {
+      final members = newState.item.members.where((m) => !m.deleted).toList();
+      final currentShares = {
+        for (final share in newState.involvedMembers) share['id']: share['balance'] as double,
+      };
+      final balances = currentShares.isEmpty
+          ? null
+          : members.map((member) => currentShares[member.id] ?? 0.0).toList();
       final newState2 = newState.copyWith(
         scale: 1.0,
         extend: !newState.extend,
-        involvedMembers: getCircularMembers(newState.sum, newState.memberSelection, newState.item.members.where((m) => !m.deleted).toList(), newState is TransactionDialogEdit ? newState.memberBalances : null)
+        involvedMembers: getCircularMembers(newState.sum, newState.memberSelection,
+            members, balances)
       );
 
       emit(newState2);
@@ -121,7 +129,15 @@ class TransactionDialogCubit extends Cubit<TransactionDialogState> {
   selectMember(int index) {
     final newState = whichState.copyWith();
     newState.memberSelection[index] = !newState.memberSelection[index];
-
+    newState.zoomEnabled = false;
+    newState.sliderIndex = divisions.indexOf(newState.euros).toDouble();
+    newState.lastChangedMemberIndex = 0;
+    if (newState.extend) {
+      newState.involvedMembers = getCircularMembers(newState.sum, newState.memberSelection,
+          newState.item.members.where((m) => !m.deleted).toList());
+    } else {
+      updateBalances(newState, newState.sum);
+    }
     emit(newState);
   }
 
@@ -139,8 +155,12 @@ class TransactionDialogCubit extends Cubit<TransactionDialogState> {
     if (negative) newValue *= -1;
     final newState = whichState.copyWith(sum: newValue);
 
-    updateBalances(newState, newState.sum);
-
+    if (newState.extend) {
+      newState.involvedMembers = getCircularMembers(newState.sum, newState.memberSelection,
+          newState.item.members.where((m) => !m.deleted).toList());
+    } else {
+      updateBalances(newState, newState.sum);
+    }
     emit(newState);
   }
 
@@ -154,20 +174,19 @@ class TransactionDialogCubit extends Cubit<TransactionDialogState> {
   getCircularMembers(double sum, memberSelection, members, [memberBalances]) {
     List<Map<String, dynamic>> circularMembers = [];
 
+    final selectedCount = memberSelection.where((selected) => selected == true).length as int;
+    if (selectedCount < 2) return circularMembers;
+
     double val = 0;
-    double angle = (2*pi) / memberSelection.where((e) => e==true).length;
-    double balance = sum / memberSelection.where((e) => e==true).length;
-    
-    for (int i=0; i<members.length; i++) {
-      if(!memberSelection[i]) continue;
+    var selectedIndex = 0;
+    for (int i = 0; i < members.length; i++) {
+      if (!memberSelection[i]) continue;
 
-      double newBalance = balance;
-      double newAngle = angle;
-
-      if (memberBalances != null) {
-        newBalance = memberBalances[i];
-        newAngle = angle * (memberBalances[i]/balance);
-      }
+      final double newBalance = memberBalances == null
+          ? _evenShare(sum, selectedCount, selectedIndex)
+          : memberBalances[i];
+      final newAngle = sum == 0 ? 2 * pi / selectedCount : 2 * pi * newBalance / sum;
+      selectedIndex++;
 
       val = newAngle + val;
       
@@ -180,74 +199,7 @@ class TransactionDialogCubit extends Cubit<TransactionDialogState> {
       });
     }
 
-    if (circularMembers.length == 1) circularMembers.clear() ;
-
     return circularMembers;
-  }
-
-  updateCircularSliderPosition(DragUpdateDetails details, RenderBox renderBox) {
-    final newState = whichState.copyWith();
-    final members = newState.involvedMembers;
-
-    final offset = renderBox.globalToLocal(details.globalPosition);
-    final center = Offset(renderBox.size.width / 2, renderBox.size.height / 2);
-    final angle = (atan2(offset.dy - center.dy, offset.dx - center.dx) + 2 * pi) % (2 * pi);
-
-    double minDistance = 0.3;
-    double arreaToMove = pi / 2;
-
-    for (int i = 0; i < members.length; i++) {
-      double mAngle = members[i]['angle'];
-
-      if ((angle - mAngle).abs() < 0.25 ||
-          (angle - mAngle + 2 * pi).abs() < 0.25 ||
-          (angle - mAngle - 2 * pi).abs() < 0.25) {
-        bool clockwise =
-            ((angle - mAngle > 0 && angle - mAngle < arreaToMove) ||
-                angle - mAngle < -arreaToMove);
-        bool counterClockwise =
-            ((angle - mAngle < 0 && angle - mAngle > -arreaToMove) ||
-                angle - mAngle > arreaToMove);
-
-        double nextMAngle =members[i + 1 >= members.length ? 0 : i + 1]['angle'];
-        double prevMAngle =members[i - 1 < 0 ? members.length - 1 : i - 1]['angle'];
-
-        // break if nextAngle is too close
-        if ((nextMAngle - mAngle) < minDistance &&
-            nextMAngle - mAngle > 0 &&
-            clockwise) {
-          break;
-        }
-
-        // break if nextAngle is too close but with the next angle bigger than 2pi, appearing as a smaller angle
-        if (-(nextMAngle - mAngle) > 2 * pi - minDistance &&
-            (nextMAngle - mAngle) < 2 * pi &&
-            clockwise) {
-          break;
-        }
-
-        // break if prevAngle is too close
-        if ((mAngle - prevMAngle) < minDistance &&
-            mAngle - prevMAngle > 0 &&
-            counterClockwise) {
-          break;
-        }
-
-        // break if prevAngle is too close but with the prev angle smaller than 0, appearing as a bigger angle
-        if (-(mAngle - prevMAngle) > 2 * pi - minDistance &&
-            (mAngle - prevMAngle) < 2 * pi &&
-            counterClockwise) {
-          break;
-        }
-
-        members[i]['angle'] = angle;
-        break;
-      }
-    }
-
-    newState.involvedMembers = members;
-
-    emit(newState);
   }
 
   updateCircularSliderPositionStepwise(DragUpdateDetails details, RenderBox renderBox) {
@@ -334,6 +286,7 @@ class TransactionDialogCubit extends Cubit<TransactionDialogState> {
       }
     }
 
+    _updateSplitBalances(members, newState.sum);
     newState.involvedMembers = members;
 
     emit(newState);
@@ -358,8 +311,22 @@ class TransactionDialogCubit extends Cubit<TransactionDialogState> {
     final members = newState.involvedMembers;
 
     members[newState.lastChangedMemberIndex]['angle'] = value;
+    _updateSplitBalances(members, newState.sum);
 
     emit(newState);
+  }
+
+  void _updateSplitBalances(List<Map<String, dynamic>> members, double sum) {
+    var remaining = (sum * 100).round();
+    for (var index = 0; index < members.length; index++) {
+      final double start = members[(index - 1 + members.length) % members.length]['angle'];
+      final double end = members[index]['angle'];
+      final cents = index == members.length - 1
+          ? remaining
+          : ((end - start) % (2 * pi) / (2 * pi) * sum * 100).round();
+      members[index]['balance'] = cents / 100;
+      remaining -= cents;
+    }
   }
 
   editTransaction() async {
@@ -407,55 +374,42 @@ class TransactionDialogCubit extends Cubit<TransactionDialogState> {
       updateBalances(newState, newState.sum);
     }
 
-    // Update the main operation
-    Operation transactionOperation = newState.transaction.operations.removeAt(0);
-    //newState.item.members.firstWhere((member) => member.id == transactionOperation.memberId).deleteTransaction(newState.transaction);
-    transactionOperation.memberId = newState.item.members[newState.selection].id;
-    transactionOperation.value = newState.sum;
-    //newState.item.members.firstWhere((member) => member.id == transactionOperation.memberId).addTransaction(newState.transaction);
-    
-    // Update the involved operations
-    final affectsCurrentBalance = newState.transaction.payoffId == null;
-    List<Operation> toBeDeleted = newState.transaction.operations.where((op) => !newState.involvedMembers.any((m) => m['id'] == op.memberId)).toList();
-    List<Operation> toBeAdded = newState.involvedMembers.where((m) => !newState.transaction.operations.any((op) => op.memberId == m['id'])).map<Operation>((m) {
-      if (affectsCurrentBalance) {
-        newState.item.members.firstWhere((member) => member.id == m['id']).add(-m['balance']);
-      }
-      return Operation(
-        memberId: m['id'],
-        value: -m['balance'],
-        itemId: newState.item.id,
-        transactionId: newState.transaction.id
-      );
-    }).toList();
-    List<Operation> nothingToDo = newState.transaction.operations.where((op) => newState.involvedMembers.any((m) => m['id'] == op.memberId && m['balance'] == op.value) as bool).toList();
-    List toBeUpdated = newState.transaction.operations.where((op) => newState.involvedMembers.any((m) => m['id'] == op.memberId && m['balance'] != op.value) as bool).map((op) {
-      final previousValue = op.value;
-      op.value = -newState.involvedMembers.firstWhere((m) => m['id'] == op.memberId)['balance'];
-      if (affectsCurrentBalance) {
-        newState.item.members.firstWhere((member) => member.id == op.memberId).add(op.value - previousValue);
-      }
-      return op;
-    }).toList();
-    
-    List<Operation> operations = [transactionOperation, ...nothingToDo, ...toBeAdded, ...toBeUpdated];
+    final Transaction original = newState.transaction;
+    final members = newState.item.members.where((m) => !m.deleted).toList();
+    final payerId = members[newState.selection].id;
+    final payerOperation = original.operations.firstOrNull;
+    final sharesByMember = {
+      for (final operation in original.operations.skip(1))
+        operation.memberId: operation,
+    };
+    final updated = Transaction.copy(original)
+      ..description = newState.descriptionController.text
+      ..value = newState.sum
+      ..date = newState.date[2]
+      ..memberId = payerId
+      ..operations = [
+        Operation(
+          id: payerOperation?.id,
+          timestamp: payerOperation?.timestamp,
+          transactionId: original.id,
+          itemId: original.itemId,
+          memberId: payerId,
+          value: newState.sum,
+        ),
+        for (final share in newState.involvedMembers)
+          Operation(
+            id: sharesByMember[share['id']]?.id,
+            timestamp: sharesByMember[share['id']]?.timestamp,
+            transactionId: original.id,
+            itemId: original.itemId,
+            memberId: share['id'],
+            value: -share['balance'],
+          ),
+      ];
 
-    if (toBeDeleted.isNotEmpty) {
-      await Future.wait(
-        toBeDeleted.map((operation) => DatabaseHelper.instance.deleteOperation(operation))
-      );
-    }
-
-    newState.transaction.description = newState.descriptionController.text;
-    newState.transaction.value = newState.sum;
-    newState.transaction.date = newState.date[2];
-    newState.transaction.memberId = newState.item.members[newState.selection].id;
-    newState.transaction.operations = operations;
-    
-    newState.cubit.updateTransaction(newState.transaction);
-    DatabaseHelper.instance.updateTransaction(newState.transaction);
-
-    return Result.success(newState.transaction);
+    await DatabaseHelper.instance.saveEditedTransaction(updated);
+    await newState.cubit.fetchData();
+    return Result.success(updated);
   }
 
   addTransaction() async {
@@ -514,17 +468,24 @@ class TransactionDialogCubit extends Cubit<TransactionDialogState> {
       itemId: newState.item.id
     );
 
-    newState.cubit.addTransaction(transaction, newState.selection, newState.involvedMembers);
+    await newState.cubit.addTransaction(transaction, newState.selection, newState.involvedMembers);
 
-    DatabaseHelper.instance.insertTransaction(transaction);
+    await DatabaseHelper.instance.insertTransaction(transaction);
 
     newState.selection = -1;
 
     return Result.success(transaction);
   }
 
+  double _evenShare(double amount, int count, int index) {
+    final cents = (amount.abs() * 100).round();
+    final remainder = cents % count;
+    final share = cents ~/ count + (index < remainder ? 1 : 0);
+    return amount.isNegative ? -share / 100 : share / 100;
+  }
+
   updateBalances(state, double value) {
-    int memberCount = state.memberSelection.where((element) => element == true).length;
+    final int memberCount = state.memberSelection.where((element) => element == true).length;
     final members = state.item.members.where((m) => !m.deleted).toList();
     state.involvedMembers.clear();
     for (int i = 0; i < state.memberSelection.length; i++) {
@@ -532,7 +493,7 @@ class TransactionDialogCubit extends Cubit<TransactionDialogState> {
         state.involvedMembers.add({
           'listId': i,
           'id': members[i].id,
-          'balance': value / memberCount
+          'balance': _evenShare(value, memberCount, state.involvedMembers.length)
         });
       }
     }

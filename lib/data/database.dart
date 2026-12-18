@@ -333,8 +333,7 @@ class DatabaseHelper {
 
     item.history.forEach((t) {
       t.operations = operations.where((o) => o.transactionId == t.id).toList();
-      t.operations
-          .sort((Operation a, Operation b) => b.value.compareTo(a.value));
+      t.sortOperations();
     });
 
     return item;
@@ -537,6 +536,27 @@ class DatabaseHelper {
 
     await Future.wait(
         operations.map((operation) => updateOperation(operation, db: db)));
+  }
+
+  Future<void> saveEditedTransaction(Transaction transaction) async {
+    final db = await database;
+    await db.writeTransaction((context) async {
+      final previous = await getTransactionOperations(transaction.id, db: context);
+      final previousIds = previous.map((operation) => operation.id).toSet();
+      final currentIds = transaction.operations.map((operation) => operation.id).toSet();
+
+      await updateTransaction(transaction, db: context);
+      for (final operation in previous) {
+        if (!currentIds.contains(operation.id)) {
+          await deleteOperation(operation, db: context);
+        }
+      }
+      for (final operation in transaction.operations) {
+        if (!previousIds.contains(operation.id)) {
+          await insertOperation(operation, db: context);
+        }
+      }
+    });
   }
 
   Future<void> insertMember(Member member, {dynamic db}) async {

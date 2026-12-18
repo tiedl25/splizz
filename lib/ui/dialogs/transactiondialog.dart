@@ -1,4 +1,6 @@
 import 'package:flutter/cupertino.dart';
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:splizz/bloc/transactionDialog_bloc.dart';
@@ -312,9 +314,11 @@ class ExtendedContent extends StatelessWidget with TransactionDialogContent {
   SingleChildScrollView body(BuildContext context) {
     return SingleChildScrollView(
         child: Container(
-          height: MediaQuery.of(context).size.height - 120,
+          constraints: BoxConstraints(
+            minHeight: math.max(650.0, MediaQuery.sizeOf(context).height - 120),
+          ),
           padding: const EdgeInsets.all(10),
-          child: Column(
+          child: IntrinsicHeight(child: Column(
             children: dialogContent(state, context, cubit, members) + [
               if (state.help) Container(
                 margin: const EdgeInsets.only(left: 5, top: 5),
@@ -353,7 +357,9 @@ class ExtendedContent extends StatelessWidget with TransactionDialogContent {
                       ),
                       Switch(
                         value: state.zoomEnabled, 
-                        onChanged: (value) => cubit.toggleZoom(value),
+                        onChanged: state.involvedMembers.length < 2
+                            ? null
+                            : (value) => cubit.toggleZoom(value),
                       )
                     ],
                   )
@@ -394,7 +400,7 @@ class ExtendedContent extends StatelessWidget with TransactionDialogContent {
                 ),
               ),
             ],
-          ),
+          )),
         ),
       );
   }
@@ -428,11 +434,12 @@ class CollapsedContent extends StatelessWidget with TransactionDialogContent {
         header: Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Text(
-              edit ? transactionDialogEditTitle : transactionDialogAddTitle,
-              style: Theme.of(context).textTheme.headlineSmall,
+            Expanded(
+              child: Text(
+                edit ? transactionDialogEditTitle : transactionDialogAddTitle,
+                style: Theme.of(context).textTheme.headlineSmall,
+              ),
             ),
-            Spacer(),
             GestureDetector(
               child: const Icon(
                 Icons.question_mark,

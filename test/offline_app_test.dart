@@ -261,6 +261,36 @@ void main() {
   }
 
   test(
+    'creates an offline expense and reloads the split and owner balance',
+    () async {
+      final (master, detail) = await openTrip();
+      final dialog = TransactionDialogCubit(detail, detail.state.item);
+      final initial = dialog.state as TransactionDialogLoaded;
+      addTearDown(initial.descriptionController.dispose);
+      addTearDown(initial.currencyController.dispose);
+      addTearDown(dialog.close);
+      initial.descriptionController.text = 'Dinner';
+      dialog.changePayer(0);
+      dialog.updateTransactionValue('30,00');
+
+      final operationsSaved = db
+          .watch('SELECT * FROM operations')
+          .firstWhere((rows) => rows.length == 3);
+      final result = await dialog.addTransaction();
+      expect(result.isSuccess, isTrue);
+      await operationsSaved;
+
+      await detail.fetchData();
+      await master.fetchData();
+      final item = detail.state.item;
+      expect(item.history.single.description, 'Dinner');
+      expect(item.members.map((member) => member.balance), [15, -15]);
+      expect((detail.state as DetailViewLoaded).unbalanced, isTrue);
+      expect((master.state as MasterViewLoaded).balance, 15);
+    },
+  );
+
+  test(
     'failed sign-in sync preserves a group, expense and attachment for retry',
     () async {
       final (_, detail) = await openTrip();
@@ -439,6 +469,110 @@ void main() {
     },
   );
 
+  test(
+    'a refund conserves cents and reloads with the payer operation first',
+    () async {
+      final (_, detail) = await openTrip();
+      await store.insertMember(
+        Member(id: 'taylor', itemId: 'trip', name: 'Taylor', color: 3),
+      );
+      await detail.fetchData();
+      final dialog = TransactionDialogCubit(detail, detail.state.item);
+      final state = dialog.state as TransactionDialogLoaded;
+      addTearDown(state.descriptionController.dispose);
+      addTearDown(state.currencyController.dispose);
+      addTearDown(dialog.close);
+      state.descriptionController.text = 'Refund';
+      dialog.changePayer(0);
+      dialog.updateTransactionValue('-10,00');
+      final writes = db
+          .watch('SELECT id FROM operations')
+          .firstWhere((rows) => rows.length == 4);
+      expect((await dialog.addTransaction()).isSuccess, isTrue);
+      await writes;
+      await detail.fetchData();
+      final item = detail.state.item;
+      expect(item.history.single.operations.first.memberId, 'alex');
+      expect(
+        item.history.single.operations.map((operation) => operation.value),
+        [-10, 3.33, 3.33, 3.34],
+      );
+      expect(
+        item.members
+            .map((member) => member.balance * 100)
+            .map((value) => value.round()),
+        [-666, 333, 333],
+      );
+      final editor = TransactionDialogCubit.edit(
+        detail,
+        item,
+        item.history.single,
+      );
+      addTearDown(editor.close);
+      final edit = editor.state as TransactionDialogEdit;
+      addTearDown(edit.descriptionController.dispose);
+      addTearDown(edit.currencyController.dispose);
+      expect(edit.memberBalances, [-3.34, -3.33, -3.33]);
+    },
+  );
+
+  test(
+    'editing a settled expense leaves the current balances unchanged',
+    () async {
+      final (_, detail) = await openTrip();
+      final expense = Transaction(
+        id: 'meal',
+        itemId: 'trip',
+        description: 'Dinner',
+        memberId: 'alex',
+        date: DateTime.utc(2025, 6, 12),
+        value: 20,
+        operations: [
+          Operation(
+            itemId: 'trip',
+            memberId: 'alex',
+            transactionId: 'meal',
+            value: 20,
+          ),
+          Operation(
+            itemId: 'trip',
+            memberId: 'sam',
+            transactionId: 'meal',
+            value: -20,
+          ),
+        ],
+      );
+      await store.insertTransaction(expense);
+      final payoff = Transaction.payoff(timestamp: DateTime.utc(2025, 6, 13))
+        ..itemId = 'trip';
+      await store.insertTransaction(payoff, payoffTransactions: [expense]);
+      await detail.fetchData();
+      final original = detail.state.item.history.singleWhere(
+        (t) => t.id == expense.id,
+      );
+      final editor = TransactionDialogCubit.edit(
+        detail,
+        detail.state.item,
+        original,
+      );
+      final state = editor.state as TransactionDialogEdit;
+      addTearDown(editor.close);
+      addTearDown(state.descriptionController.dispose);
+      addTearDown(state.currencyController.dispose);
+      editor.changePayer(1);
+      editor.updateTransactionValue('30,00');
+
+      expect((await editor.editTransaction()).isSuccess, isTrue);
+      final updated = detail.state.item.history.singleWhere(
+        (t) => t.id == expense.id,
+      );
+      expect(updated.payoffId, payoff.id);
+      expect(updated.memberId, 'sam');
+      expect(updated.value, 30);
+      expect(detail.state.item.members.map((member) => member.balance), [0, 0]);
+    },
+  );
+
   testWidgets(
     'the share dialog sends addressed and reusable links and shows a denied request',
     (tester) async {
@@ -537,6 +671,36 @@ void main() {
   });
 
   test(
+    'deleting an unsettled expense preserves history and clears its balance',
+    () async {
+      final (_, detail) = await openTrip();
+      final expense = Transaction(
+        itemId: 'trip',
+        memberId: 'alex',
+        description: 'Bus',
+        date: DateTime.utc(2025, 6, 12),
+        value: 12,
+      );
+      await detail.addTransaction(expense, 0, [
+        {'listId': 1, 'id': 'sam', 'balance': 12.0},
+      ]);
+      await store.insertTransaction(expense);
+      expect(detail.state.item.members.map((member) => member.balance), [
+        12,
+        -12,
+      ]);
+
+      await detail.deleteTransaction(expense);
+
+      final saved = await store.getItem('trip');
+      expect(saved.history.single.id, expense.id);
+      expect(saved.history.single.deleted, isTrue);
+      expect(saved.history.single.operations, hasLength(2));
+      expect(saved.members.map((member) => member.balance), [0, 0]);
+    },
+  );
+
+  test(
     'a signed-in group creator gets full access and a queued photo',
     () async {
       await startLocalSignedInSession();
@@ -556,6 +720,126 @@ void main() {
       expect(pending?.crud.single.table, 'items');
     },
   );
+
+  testWidgets('edits an expense from its tile and reloads the updated split', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(440, 900);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final detail = await prepareDetail(tester);
+    await tester.runAsync(() async {
+      await store.insertMember(
+        Member(
+          id: 'taylor',
+          itemId: 'trip',
+          name: 'Taylor',
+          color: Colors.green.toARGB32(),
+        ),
+      );
+      final expense = Transaction(
+        id: 'meal',
+        description: 'Dinner',
+        itemId: 'trip',
+        memberId: 'alex',
+        date: DateTime.now(),
+        value: 30,
+        operations: [
+          Operation(
+            id: 'payment',
+            itemId: 'trip',
+            transactionId: 'meal',
+            memberId: 'alex',
+            value: 30,
+          ),
+          Operation(
+            id: 'alex-share',
+            itemId: 'trip',
+            transactionId: 'meal',
+            memberId: 'alex',
+            value: -15,
+          ),
+          Operation(
+            id: 'sam-share',
+            itemId: 'trip',
+            transactionId: 'meal',
+            memberId: 'sam',
+            value: -15,
+          ),
+        ],
+      );
+      await store.insertTransaction(expense);
+      await detail.fetchData();
+    });
+    await showDetail(tester, detail);
+    await tester.tap(find.text('Dinner'));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.descendant(
+        of: find.byType(TransactionTile),
+        matching: find.byIcon(Icons.edit),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final dialog = find.byType(TransactionDialog);
+    final fields = find.descendant(
+      of: dialog,
+      matching: find.byType(TextField),
+    );
+    await tester.enterText(fields.first, 'Dinner and drinks');
+    await tester.enterText(fields.at(1), '4000');
+    await tester.tap(
+      find.descendant(of: find.byType(PayerBar), matching: find.text('Sam')),
+    );
+    await tester.tap(find.byIcon(Icons.unfold_more));
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pumpAndSettle();
+    final participants = find.byType(MemberBar);
+    await tester.tap(
+      find.descendant(of: participants, matching: find.text('Alex')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.descendant(of: participants, matching: find.text('Taylor')),
+    );
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text(dialogOk));
+    await tester.tap(find.text(dialogOk));
+    await waitForWidget(
+      tester,
+      find
+          .descendant(
+            of: find.byType(TransactionTile),
+            matching: find.text('Dinner and drinks'),
+          )
+          .hitTestable(),
+    );
+    expect(find.text('40.00€'), findsOneWidget);
+    expect(detail.state.item.members.map((member) => member.balance), [
+      0,
+      20,
+      -20,
+    ]);
+    final saved = await tester.runAsync(() => store.getItem('trip'));
+    final edited = saved!.history.single;
+    expect(edited.memberId, 'sam');
+    expect(edited.value, 40);
+    expect(
+      edited.operations.map((entry) => entry.id),
+      containsAll(['payment', 'sam-share']),
+    );
+    expect(
+      edited.operations.map((entry) => entry.id),
+      isNot(contains('alex-share')),
+    );
+    expect(edited.operations.map((entry) => entry.memberId), [
+      'sam',
+      'sam',
+      'taylor',
+    ]);
+  });
 
   testWidgets(
     'a rejected sign-in stays on the auth screen and shows the error',

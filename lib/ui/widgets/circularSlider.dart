@@ -21,15 +21,11 @@ class CircularSlider extends StatelessWidget {
         int numberOfSelectedMembers = (state as TransactionDialogLoaded).memberSelection.where((e) => e == true).length;
         List<Map<String, dynamic>> members = state.involvedMembers;
 
-        state.sum == 0.0 || numberOfSelectedMembers <= 1
-          ? state.lock = true
-          : state.lock = false;
-
-        if (numberOfSelectedMembers != members.length) cubit.updateCircularSlider();
+        final locked = state.sum == 0.0 || numberOfSelectedMembers <= 1;
 
         return GestureDetector(
           onPanDown: (value) {},
-          onPanUpdate: state.lock
+          onPanUpdate: locked
               ? null
               : (DragUpdateDetails details) =>
                   cubit.updateCircularSliderPositionStepwise(details, context.findRenderObject() as RenderBox),
@@ -37,7 +33,7 @@ class CircularSlider extends StatelessWidget {
           onVerticalDragStart: (_) {
             // prevent scroll view from winning vertical drag
           },
-          onVerticalDragUpdate: state.lock
+          onVerticalDragUpdate: locked
               ? null
               : (DragUpdateDetails details) =>
                   cubit.updateCircularSliderPositionStepwise(details, context.findRenderObject() as RenderBox),
@@ -46,7 +42,7 @@ class CircularSlider extends StatelessWidget {
             painter: CircularSliderPainter(
               members,
               state.sum,
-              state.lock,
+              locked,
             ))
         );
       },
@@ -80,8 +76,8 @@ class CircularSliderPainter extends CustomPainter {
       ..strokeWidth = 10.0;
 
     for (int i = 0; i < members.length; i++) {
-      final startAngle = members[i]['angle'];
-      final endAngle = members[(i + 1) % members.length]['angle'];
+      final startAngle = members[(i - 1 + members.length) % members.length]['angle'];
+      final endAngle = members[i]['angle'];
       final path = Path();
       path.arcTo(
         Rect.fromCircle(center: center, radius: radius),
@@ -104,16 +100,9 @@ class CircularSliderPainter extends CustomPainter {
     if (this.lock) return;
 
     for (int i = 0; i < members.length; i++) {
-      double ang = i == members.length - 1
-          ? members[0]['angle']
-          : members[i + 1]['angle'];
-      double pos2 = members[i]['angle'] > ang ? ang + 2 * math.pi : ang;
-      double labelPos = (members[i]['angle'] + pos2) / 2;
-
-      double pathLength = (members[i]['angle'] - pos2).abs();
-
-      members[i]['balance'] =
-          double.parse((sum / (2 * math.pi / pathLength)).toStringAsFixed(2));
+      final double start = members[(i - 1 + members.length) % members.length]['angle'];
+      final double end = members[i]['angle'];
+      final labelPos = start + (end - start) % (2 * math.pi) / 2;
 
       _drawLabel(
           canvas,

@@ -122,14 +122,18 @@ class DetailViewCubit extends Cubit<DetailViewState> {
         })
       );
 
-      newState.item.history.removeWhere((element) => element.id == transaction.id);
-      DatabaseHelper.instance.deleteTransaction(transaction);
+      final store = DatabaseHelper.instance;
+      await store.deleteTransaction(transaction);
+      final item = await store.getItem(newState.item.id);
+      item.owner = newState.item.owner;
+      emit(DetailViewLoaded(item: item, unbalanced: checkBalances(item.members)));
+      return;
     } else {
       newState.item.deleteTransaction(transaction);
       final deletedTransaction = newState.item.history.firstWhere(
         (entry) => entry.id == transaction.id,
       );
-      DatabaseHelper.instance.updateTransaction(deletedTransaction);
+      await DatabaseHelper.instance.updateTransaction(deletedTransaction);
     }
     
     newState.unbalanced = checkBalances(newState.item.members);
@@ -188,15 +192,6 @@ class DetailViewCubit extends Cubit<DetailViewState> {
     final newState = DetailViewLoaded.fromState(state);
 
     emit(DetailViewShowTransactionDialog(item: state.item));
-
-    emit(newState);
-  }
-
-  closeTranscationDialog() async {
-    final newState = DetailViewLoaded(
-      item: state.item, 
-      unbalanced: checkBalances(state.item.members)
-    );
 
     emit(newState);
   }

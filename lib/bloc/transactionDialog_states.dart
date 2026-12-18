@@ -57,15 +57,6 @@ class TransactionDialogLoaded extends TransactionDialogState {
     descriptionController = descriptionController ?? TextEditingController(), 
     currencyController = currencyController ?? CurrencyTextFieldController(currencySymbol: '', decimalSymbol: ',', enableNegative: true); 
 
-  factory TransactionDialogLoaded.fromState(state) =>
-    TransactionDialogLoaded(
-      cubit: state.cubit,
-      item: state.item,
-      memberSelection: state.item.members.where((m) => !m.deleted).map((Member m) => m.active).toList(),
-      memberBalances: List.generate(state.item.members.length, (index) => 0.0),
-      involvedMembers: [],
-      date: ["Today", "Yesterday", DateTime.now()]);
-
   TransactionDialogLoaded copyWith({
     DetailViewCubit? cubit,
     Item? item,
@@ -138,16 +129,6 @@ class TransactionDialogEdit extends TransactionDialogLoaded {
     super.lastChangedMemberIndex = 0,
     super.help = false
   });
-
-  factory TransactionDialogEdit.fromState(state) =>
-    TransactionDialogEdit(
-      transaction: state.transaction,
-      cubit: state.cubit,
-      item: state.item,
-      memberSelection: state.item.members.where((m) => !m.deleted).map((Member m) => m.active).toList(),
-      memberBalances: List.generate(state.item.members.length, (index) => 0.0),
-      involvedMembers: [],
-      date: ["Today", "Yesterday", DateTime.now()]);
 
   @override
   TransactionDialogEdit copyWith({

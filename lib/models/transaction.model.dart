@@ -78,6 +78,13 @@ class Transaction{
     operations.add(operation);
   }
 
+  void sortOperations() {
+    // The payer operation is the largest charge or the largest refund.
+    operations.sort((a, b) => value < 0
+        ? a.value.compareTo(b.value)
+        : b.value.compareTo(a.value));
+  }
+
   factory Transaction.fromMap(Map<String, dynamic> map) {
     return Transaction(
       description: map['description'],
