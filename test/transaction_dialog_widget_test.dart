@@ -12,6 +12,96 @@ import 'package:splizz/ui/widgets/circularSlider.dart';
 import 'support/detail_view_stub.dart';
 
 void main() {
+  for (final expanded in [false, true]) {
+    testWidgets(
+      'expense actions stay reachable above the keyboard (expanded: $expanded)',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(360, 720);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetViewInsets);
+        final item = Item(
+          name: 'Group with a long name for the expense editor',
+          members: [
+            Member(
+              id: 'alex',
+              name: 'Alexandria Fernández de la Cruz',
+              color: Colors.amber.toARGB32(),
+            ),
+            Member(id: 'sam', name: 'Sam', color: Colors.blue.toARGB32()),
+          ],
+        );
+        final cubit = TransactionDialogCubit(DetailViewStub(), item);
+        final state = cubit.state as TransactionDialogLoaded;
+        addTearDown(state.descriptionController.dispose);
+        addTearDown(state.currencyController.dispose);
+        addTearDown(cubit.close);
+        bool? result;
+        await tester.pumpWidget(
+          MaterialApp(
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context)
+                  .copyWith(textScaler: const TextScaler.linear(1.4)),
+              child: child!,
+            ),
+            home: Scaffold(
+              body: Builder(
+                builder: (context) => TextButton(
+                  onPressed: () async {
+                    result = await showDialog<bool>(
+                      context: context,
+                      useSafeArea: false,
+                      builder: (_) => SafeArea(
+                        bottom: false,
+                        child: BlocProvider.value(
+                          value: cubit,
+                          child: const TransactionDialog(),
+                        ),
+                      ),
+                    );
+                  },
+                  child: const Text('Open editor'),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.text('Open editor'));
+        await tester.pumpAndSettle();
+        if (expanded) {
+          await tester.tap(find.byIcon(Icons.unfold_more));
+          await tester.pumpAndSettle();
+        }
+        await tester.showKeyboard(find.byType(TextField).first);
+        const keyboardHeight = 320.0;
+        tester.view.viewInsets = const FakeViewPadding(bottom: keyboardHeight);
+        await tester.pumpAndSettle();
+        expect(tester.testTextInput.isVisible, isTrue);
+
+        final add = find.text(dialogAdd);
+        final cancel = find.text(dialogCancel);
+        await tester.ensureVisible(add);
+        await tester.pumpAndSettle();
+        for (final action in [add, cancel]) {
+          expect(action.hitTestable(), findsOneWidget);
+          expect(
+            tester.getRect(action).bottom,
+            lessThanOrEqualTo(tester.view.physicalSize.height - keyboardHeight),
+          );
+        }
+        await tester.tap(add);
+        await tester.pumpAndSettle();
+        expect(find.text(enterDescription), findsOneWidget);
+        await tester.pump(const Duration(seconds: 3));
+        await tester.tap(cancel);
+        await tester.pumpAndSettle();
+        expect(result, isFalse);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
   testWidgets(
     'form shows validation and preserves input when split controls open',
     (tester) async {

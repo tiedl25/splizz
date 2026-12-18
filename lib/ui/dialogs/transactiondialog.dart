@@ -275,7 +275,6 @@ class ExtendedContent extends StatelessWidget with TransactionDialogContent {
       borderRadius: const BorderRadius.only(
           topLeft: Radius.circular(20), topRight: Radius.circular(20)),
       child: Scaffold(
-        resizeToAvoidBottomInset: false,
         extendBodyBehindAppBar: false,
         backgroundColor: Theme.of(context).colorScheme.surface,
         appBar: AppBar(
