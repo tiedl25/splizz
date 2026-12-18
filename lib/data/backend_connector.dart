@@ -23,18 +23,23 @@ final List<RegExp> fatalResponseCodes = [
 class BackendConnector extends PowerSyncBackendConnector {
   Future<void>? _refreshFuture;
   final SupabaseClient? _client;
+  final String? _accountId;
 
-  BackendConnector({SupabaseClient? client}) : _client = client;
+  BackendConnector({SupabaseClient? client, String? accountId})
+    : _client = client,
+      _accountId = accountId;
 
   SupabaseClient get _supabase => _client ?? Supabase.instance.client;
 
+  bool get _hasSyncAccount =>
+      _accountId == null || _supabase.auth.currentUser?.id == _accountId;
 
   @override
   Future<PowerSyncCredentials?> fetchCredentials() async {
     await _refreshFuture;
 
     final session = _supabase.auth.currentSession;
-    if (session == null) {
+    if (session == null || !_hasSyncAccount) {
       return null;
     }
 
@@ -56,6 +61,7 @@ class BackendConnector extends PowerSyncBackendConnector {
 
   @override
   void invalidateCredentials() {
+    if (!_hasSyncAccount) return;
     // Trigger a session refresh if auth fails on PowerSync.
     // Generally, sessions should be refreshed automatically by Supabase.
     // However, in some cases it can be a while before the session refresh is
@@ -84,6 +90,7 @@ class BackendConnector extends PowerSyncBackendConnector {
     CrudEntry? lastOp;
 
     try {
+      if (!_hasSyncAccount) throw StateError('Sign in to resume pending uploads');
       final edit = transaction.crud.firstOrNull;
       if (edit != null && edit.table == expenseEditsTable) {
         lastOp = edit;
@@ -100,6 +107,7 @@ class BackendConnector extends PowerSyncBackendConnector {
       }
       // The data that needs to be changed in the remote db
       for (var op in transaction.crud) {
+        if (!_hasSyncAccount) throw StateError('Sign in to resume pending uploads');
         lastOp = op;
 
         final table = op.table;
@@ -144,7 +152,8 @@ class BackendConnector extends PowerSyncBackendConnector {
       // Completes the transaction and moves onto the next one
       await transaction.complete();
     } on PostgrestException catch (e) {
-      if (e.code != null &&
+      if (_hasSyncAccount &&
+          e.code != null &&
           fatalResponseCodes.any((re) => re.hasMatch(e.code!))) {
         /// Instead of blocking the queue with these errors,
         /// discard the (rest of the) transaction.

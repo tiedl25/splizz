@@ -24,6 +24,7 @@ import 'package:splizz/bloc/masterview_states.dart';
 import 'package:splizz/bloc/transactionDialog_bloc.dart';
 import 'package:splizz/bloc/transactionDialog_states.dart';
 import 'package:splizz/data/app_config.dart';
+import 'package:splizz/data/backend_connector.dart';
 import 'package:splizz/data/database.dart';
 import 'package:splizz/main.dart';
 import 'package:splizz/models/item.model.dart';
@@ -77,6 +78,9 @@ void main() {
   late Directory testDirectory;
   var signInRequests = 0;
   var allowTestSignIn = false;
+  var rejectRefresh = false;
+  var signInAsOtherAccount = false;
+  final uploadedEdits = <Map<String, dynamic>>[];
   var rejectReusableInvite = false;
   final signUpRequests = <Map<String, dynamic>>[];
 
@@ -102,6 +106,10 @@ void main() {
       url: 'https://splizz.invalid',
       publishableKey: 'offline-test-key',
       httpClient: MockClient((request) async {
+        if (request.url.path == '/rest/v1/rpc/save_expense_edit') {
+          uploadedEdits.add(jsonDecode(request.body) as Map<String, dynamic>);
+          return http.Response('', 204, request: request);
+        }
         if (request.url.path ==
             '/rest/v1/rpc/create_reusable_item_invitation') {
           if (rejectReusableInvite) {
@@ -133,10 +141,25 @@ void main() {
           );
         }
         if (request.url.path == '/auth/v1/token') {
+          if (rejectRefresh &&
+              request.url.queryParameters['grant_type'] == 'refresh_token') {
+            return http.Response(
+              '{"code":"refresh_token_not_found","msg":"Refresh token is no longer valid"}',
+              400,
+              request: request,
+              headers: {'content-type': 'application/json'},
+            );
+          }
           signInRequests++;
           if (allowTestSignIn) {
+            final session = testSessionData();
+            if (signInAsOtherAccount) {
+              final user = session['user'] as Map<String, dynamic>;
+              user['id'] = 'another-account';
+              user['email'] = 'other@example.com';
+            }
             return http.Response(
-              jsonEncode(testSessionData()),
+              jsonEncode(session),
               200,
               request: request,
               headers: {'content-type': 'application/json'},
@@ -182,6 +205,9 @@ void main() {
   setUp(() async {
     signInRequests = 0;
     allowTestSignIn = false;
+    rejectRefresh = false;
+    signInAsOtherAccount = false;
+    uploadedEdits.clear();
     rejectReusableInvite = false;
     signUpRequests.clear();
     final messenger =
@@ -469,6 +495,94 @@ void main() {
       await db.disconnectAndClear();
       await db.updateSchema(localSchema);
     });
+  }
+
+  for (final sameAccount in [true, false]) {
+    test(
+      sameAccount
+          ? 'rejected refresh preserves an expense edit through same-account sign-in'
+          : 'rejected refresh keeps an old account edit out of the new account',
+      () async {
+        await openTrip();
+        await startLocalSignedInSession();
+        final expense = Transaction(
+          id: 'fare-to-recover',
+          description: 'Original fare',
+          itemId: 'trip',
+          memberId: 'alex',
+          date: DateTime.utc(2025, 6, 12),
+          value: 20,
+          operations: [
+            for (final (member, value) in [('alex', 20.0), ('sam', -20.0)])
+              Operation(
+                itemId: 'trip',
+                memberId: member,
+                transactionId: 'fare-to-recover',
+                value: value,
+              ),
+          ],
+        );
+        await store.insertTransaction(expense);
+        for (
+          var pending = await db.getNextCrudTransaction();
+          pending != null;
+          pending = await db.getNextCrudTransaction()
+        ) {
+          await pending.complete();
+        }
+        await store.saveEditedTransaction(
+          Transaction.copy(expense)
+            ..description = 'Edited fare'
+            ..value = 30
+            ..operations = [
+              for (final operation in expense.operations)
+                Operation.copy(operation)
+                  ..value = operation.value > 0 ? 30 : -30,
+            ],
+        );
+        final queued = (await db.getNextCrudTransaction())!.crud.first;
+        expect(queued.table, expenseEditsTable);
+
+        final auth = Supabase.instance.client.auth;
+        final uploader = BackendConnector(accountId: auth.currentUser!.id);
+        rejectRefresh = true;
+        await expectLater(auth.refreshSession(), throwsA(isA<AuthException>()));
+        expect(auth.currentSession, isNull);
+        await expectLater(uploader.uploadData(db), throwsStateError);
+        expect((await db.getNextCrudTransaction())!.crud.first.id, queued.id);
+
+        allowTestSignIn = true;
+        signInAsOtherAccount = !sameAccount;
+        await auth.signInWithPassword(
+          email: sameAccount ? 'alex@example.com' : 'other@example.com',
+          password: 'test-password',
+        );
+        if (!sameAccount) {
+          await expectLater(uploader.uploadData(db), throwsStateError);
+        }
+        await store.login(synchronize: (_) async {});
+        final pending = await db.getNextCrudTransaction();
+        if (sameAccount) {
+          expect(pending?.crud.first.id, queued.id);
+          expect((await store.getItem('trip')).history.single.value, 30);
+          await uploader.uploadData(db);
+          await uploader.uploadData(db);
+          expect(uploadedEdits.single['edit_id'], queued.id);
+          expect(uploadedEdits.single['expense']['value'], 30);
+          expect(
+            (uploadedEdits.single['splits'] as List).map(
+              (split) => split['value'],
+            ),
+            unorderedEquals([30, -30]),
+          );
+        } else {
+          expect(pending, isNull);
+          expect(await store.getItems(), isEmpty);
+          expect(uploadedEdits, isEmpty);
+        }
+        expect(await db.getNextCrudTransaction(), isNull);
+      },
+    );
   }
 
   testWidgets(

@@ -2,8 +2,13 @@ import 'package:powersync/powersync.dart';
 import 'package:powersync/attachments/attachments.dart';
 
 const expenseEditsTable = 'expense_edits';
+const syncAccountTable = 'sync_account';
+const _syncAccount = Table.localOnly(syncAccountTable, [
+  Column.text('account_id'),
+]);
 
 Schema schema = Schema([
+  _syncAccount,
   // Upload commands live in the CRUD queue and aren't downloaded by sync rules.
   Table.insertOnly(expenseEditsTable, [Column.text('payload')]),
   Table('items', [
@@ -79,6 +84,7 @@ Schema schema = Schema([
 ]);
 
 Schema localSchema = Schema([
+  _syncAccount,
   Table('items', [
     Column.text('timestamp'),
     Column.text('name'),

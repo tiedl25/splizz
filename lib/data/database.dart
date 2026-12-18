@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'package:collection/collection.dart';
 import 'package:flutter/foundation.dart';
@@ -8,6 +9,7 @@ import 'package:powersync/powersync.dart';
 import 'package:logging/logging.dart';
 import 'package:powersync/attachments/attachments.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' hide User;
+import 'package:uuid/uuid.dart';
 
 import 'package:splizz/data/result.dart';
 import 'package:splizz/data/storage_adapter.dart';
@@ -47,20 +49,39 @@ class DatabaseHelper {
   }
 
   Future<void> connectToDatabase(PowerSyncDatabase db) async {
-    final connector = BackendConnector();
+    final account = currentUser;
+    if (account == null) throw StateError('Sign in before connecting to sync');
+    final connector = BackendConnector(accountId: account.id);
     await db.connect(connector: connector);
-    return;
   }
 
-  Future<PowerSyncDatabase> _initDatabase() async {
+  Future<String?> _syncAccountId(PowerSyncDatabase db) async {
+    final row = await db.getOptional(
+      "SELECT account_id FROM $syncAccountTable WHERE id = 'active'",
+    );
+    return row?['account_id'] as String?;
+  }
+
+  Future<PowerSyncDatabase> _initDatabase({bool connect = true}) async {
     final path = await getDatabasePath();
+    final account = connect ? currentUser : null;
 
     final db =
-        PowerSyncDatabase(schema: loggedIn ? schema : localSchema, path: path);
+        PowerSyncDatabase(schema: account != null ? schema : localSchema, path: path);
     await db.initialize();
+    if (account != null) {
+      final previousAccount = await _syncAccountId(db);
+      if (previousAccount != null && previousAccount != account.id) {
+        await db.disconnectAndClear(clearLocal: false);
+      }
+      await db.execute(
+        "INSERT OR REPLACE INTO $syncAccountTable (id, account_id) VALUES ('active', ?)",
+        [account.id],
+      );
+    }
     await initializeAttachmentQueue(db);
 
-    if (loggedIn) {
+    if (account != null) {
       await connectToDatabase(db);
       await attachmentQueue.startSync();
     }
@@ -73,10 +94,17 @@ class DatabaseHelper {
   }) async {
     final account = currentUser;
     if (account == null) throw StateError('Sign in before importing offline data');
-    final db = await database;
+    final db = _database ??= await _initDatabase(connect: false);
+    final resuming = await _syncAccountId(db) == account.id;
 
     // Preserve the offline ledger until the synced copy is queued successfully.
-    await db.disconnectAndClear(clearLocal: false);
+    await attachmentQueue.stopSyncing();
+    if (resuming) {
+      await db.disconnect();
+    } else {
+      await db.disconnectAndClear(clearLocal: false);
+      await db.execute('DELETE FROM $syncAccountTable');
+    }
     await db.updateSchema(localSchema);
     final items = await getItems(db: db);
     final members = await getMembers(sort: false, db: db);
@@ -100,7 +128,11 @@ class DatabaseHelper {
       );
     } catch (_) {
       await attachmentQueue.stopSyncing();
-      await db.disconnectAndClear(clearLocal: false);
+      if (resuming) {
+        await db.disconnect();
+      } else {
+        await db.disconnectAndClear(clearLocal: false);
+      }
       await db.updateSchema(localSchema);
       rethrow;
     }
@@ -198,6 +230,10 @@ class DatabaseHelper {
     ];
 
     await db.writeTransaction((tx) async {
+      await tx.execute(
+        "INSERT OR REPLACE INTO $syncAccountTable (id, account_id) VALUES ('active', ?)",
+        [accountId],
+      );
       for (var index = 0; index < sql.length; index++) {
         await tx.executeBatch(sql[index], parameterSets[index]);
       }
