@@ -3,6 +3,8 @@ plugins {
     id "dev.flutter.flutter-gradle-plugin"
 }
 
+def deviceTestBuild = System.getenv("SPLIZZ_DEVICE_TEST") == "1"
+
 def localProperties = new Properties()
 def localPropertiesFile = rootProject.file('local.properties')
 if (localPropertiesFile.exists()) {
@@ -42,6 +44,7 @@ android {
     defaultConfig {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
         applicationId "de.tmc.splizz"
+        testInstrumentationRunner "pl.leancode.patrol.PatrolJUnitRunner"
         // You can update the following values to match your application needs.
         // For more information, see: https://docs.flutter.dev/deployment/android#reviewing-the-build-configuration.
         minSdkVersion localProperties.getProperty('flutter.minSdkVersion').toInteger()
@@ -63,7 +66,7 @@ android {
             signingConfig signingConfigs.release
         }
         debug {
-            applicationIdSuffix ".debug"
+            applicationIdSuffix(deviceTestBuild ? ".devicecheck" : ".debug")
             versionNameSuffix "-debug"
         }
     }

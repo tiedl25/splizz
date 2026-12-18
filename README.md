@@ -143,3 +143,22 @@ The app is built offline first. Data is stored locally so it remains usable with
 ## Release
 
 An beta build is available on [Google Play](https://play.google.com/store/apps/details?id=de.tmc.splizz).
+
+## Android device tests
+
+The Patrol suite drives Android's photo picker, camera, crop screen, and share sheet. It
+runs offline under `de.tmc.splizz.devicecheck`, a separate installation from the
+normal Splizz app. The Android instrumentation APK provides a local share receiver
+that decodes both PNG exports and checks the Excel workbook for the test expense.
+
+Start an Android 36 emulator with the system language set to English, then run:
+
+```sh
+dart pub global activate patrol_cli 4.10.0
+flutter devices
+bash tool/test_android_device.sh emulator-5554
+```
+
+Pass the emulator ID reported by `flutter devices`. The same command runs on a CI
+runner with a booted emulator and the Flutter and Android SDKs. The suite inserts
+its own gallery image and removes it when the run finishes.

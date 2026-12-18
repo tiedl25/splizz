@@ -48,3 +48,6 @@ app.*.map.json
 .directory
 .metadata
 keys.env
+
+# Generated Patrol test entry point
+/patrol_test/test_bundle.dart
