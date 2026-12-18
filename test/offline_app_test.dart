@@ -1233,6 +1233,21 @@ void main() {
   );
 
   testWidgets(
+    'sharing offline prompts for sign-in and cancel returns to the group',
+    (tester) async {
+      final detail = await prepareDetail(tester);
+      await showDetail(tester, detail);
+      await tester.tap(find.byIcon(Icons.share));
+      await tester.pumpAndSettle();
+      expect(find.text(wannaSignIn), findsOneWidget);
+      await tester.tap(find.text(dialogCancel));
+      await tester.pumpAndSettle();
+      expect(find.text('Trip'), findsOneWidget);
+      expect(detail.state.runtimeType, DetailViewLoaded);
+    },
+  );
+
+  testWidgets(
     'the share dialog sends addressed and reusable links and shows a denied request',
     (tester) async {
       const shareChannel = MethodChannel('dev.fluttercommunity.plus/share');
@@ -1310,6 +1325,35 @@ void main() {
     },
   );
 
+  testWidgets(
+    'home route debug actions create a sample and reset the visible list',
+    (tester) async {
+      if (!AppConfig.isDebug) return;
+      final (originalMaster, _) = (await tester.runAsync(openTrip))!;
+      expect((originalMaster.state as MasterViewLoaded).items, hasLength(1));
+      await tester.pumpWidget(MyApp(sharedPreferences: prefs));
+      await waitForWidget(tester, find.text('Trip'));
+      final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+      navigator.pushNamed('/home');
+      await waitForWidget(tester, find.text('Trip').hitTestable());
+      await tester.tap(find.byType(FloatingActionButton));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byIcon(Icons.bug_report).hitTestable());
+      await waitForWidget(
+        tester,
+        find.textContaining(RegExp(r'^Test ')).hitTestable(),
+      );
+      final persisted = await tester.runAsync(store.getItems);
+      expect(persisted, hasLength(2));
+      await tester.tap(find.byType(FloatingActionButton));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byIcon(Icons.remove).hitTestable());
+      await waitForWidget(tester, find.text(noItemsInList));
+      expect(await tester.runAsync(store.getItems), hasLength(2));
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   testWidgets('group row swipe removes only the selected group', (
     tester,
   ) async {
@@ -1349,6 +1393,45 @@ void main() {
     expect((await tester.runAsync(store.getItems))?.single.id, 'keep-group');
   });
 
+  if (AppConfig.simulateRelease) {
+    testWidgets('release group and expense buttons open their editors', (
+      tester,
+    ) async {
+      final (master, detail) = (await tester.runAsync(openTrip))!;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: BlocProvider.value(value: master, child: MasterView()),
+        ),
+      );
+      await tester.tap(find.byTooltip(addItem));
+      await tester.pumpAndSettle();
+      expect(find.byType(ItemDialog), findsOneWidget);
+      await tester.tap(find.text(dialogCancel).hitTestable());
+      await tester.pumpAndSettle();
+
+      await showDetail(tester, detail);
+      await tester.tap(find.byTooltip(addTransaction));
+      await tester.pumpAndSettle();
+      expect(find.byType(TransactionDialog), findsOneWidget);
+    });
+  }
+
+  testWidgets('master list shows the empty offline state', (tester) async {
+    final master = await tester.runAsync(() async {
+      final master = MasterViewCubit(prefs);
+      addTearDown(master.close);
+      await master.stream.firstWhere((state) => state is MasterViewLoaded);
+      return master;
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        home: BlocProvider.value(value: master!, child: MasterView()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text(noItemsInList), findsOneWidget);
+  });
+
   testWidgets('auth screen lets users continue offline', (tester) async {
     await prefs.setBool('offline', false);
     await tester.pumpWidget(
@@ -1367,6 +1450,54 @@ void main() {
     expect(prefs.getBool('offline'), isTrue);
     expect(find.text('Offline home'), findsOneWidget);
   });
+
+  testWidgets(
+    'detail search normalizes case and spacing and restores all rows',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(480, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final detail = await tester.runAsync(() async {
+        final (_, detail) = await openTrip();
+        for (final description in ['Lunch', 'Dinner']) {
+          await detail.addTransaction(
+            Transaction(
+              description: description,
+              memberId: 'alex',
+              value: 10,
+              date: DateTime(2025, 6, 12),
+            ),
+            0,
+            [
+              {'listId': 1, 'id': 'sam', 'balance': 10.0},
+            ],
+          );
+        }
+        return detail;
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          home: BlocProvider.value(value: detail!, child: const DetailView()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Lunch'), findsOneWidget);
+      expect(find.text('Dinner'), findsOneWidget);
+      await tester.tap(find.byTooltip(searchTransactions));
+      await tester.pumpAndSettle();
+      final search = find.widgetWithText(TextField, searchTransactions);
+      await tester.enterText(search, '   dInNeR   ');
+      await tester.pumpAndSettle();
+      expect(find.text('Dinner'), findsOneWidget);
+      expect(find.text('Lunch'), findsNothing);
+      await tester.enterText(search, 'breakfast');
+      await tester.pumpAndSettle();
+      expect(find.text(noMatchingTransactions), findsOneWidget);
+      await tester.tap(find.byTooltip(closeTransactionSearch));
+      await tester.pumpAndSettle();
+      expect(find.text('Lunch'), findsOneWidget);
+      expect(find.text('Dinner'), findsOneWidget);
+    },
+  );
 
   testWidgets('adds, renames, deactivates and deletes a balanced member', (
     tester,
@@ -1510,6 +1641,37 @@ void main() {
       expect((await store.getItem(item.id)).image, bytes);
       final pending = await db.getNextCrudTransaction();
       expect(pending?.crud.single.table, 'items');
+    },
+  );
+
+  test(
+    'debug sample creation persists a group and a balanced expense',
+    () async {
+      final (master, detail) = await openTrip();
+      await master.addDebugItem();
+      final generated = (master.state as MasterViewLoaded).items.singleWhere(
+        (item) => item.id != 'trip',
+      );
+      expect(generated.name, startsWith('Test '));
+      final saved = await store.getItem(generated.id);
+      expect(saved.image, isNotEmpty);
+      expect(saved.members.length, inInclusiveRange(2, 7));
+      expect(
+        saved.members.every((member) => member.itemId == saved.id),
+        isTrue,
+      );
+      await detail.addDebugTransaction();
+      final trip = await store.getItem('trip');
+      expect(trip.history.single.value, 22);
+      expect(trip.history.single.operations.map((entry) => entry.value), [
+        22,
+        -11,
+        -11,
+      ]);
+      expect(
+        trip.members.map((entry) => entry.balance),
+        unorderedEquals([11, -11]),
+      );
     },
   );
 
