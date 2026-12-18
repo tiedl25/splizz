@@ -274,6 +274,7 @@ class _SearchPayoffTile extends StatelessWidget {
   }
 }
 
+// coverage:ignore-start
 /// Retained for the expandable settlement layout that shows its expenses inline.
 /// The transaction list currently uses [PayoffTile] for settlement rows.
 class PayoffExpansionListTile extends StatelessWidget {
@@ -399,6 +400,8 @@ class PayoffExpansionListTile extends StatelessWidget {
     );
   }
 }
+
+// coverage:ignore-end
 
 class TransactionTile extends StatelessWidget {
   const TransactionTile({

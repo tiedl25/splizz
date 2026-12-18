@@ -226,15 +226,19 @@ bash tool/test_coverage.sh emulator-5554
 The merged LCOV report is generated at `build/test-coverage/combined.info`.
 The regular suite and each Android flow also have their own report in that
 directory. Lines exercised by several suites count once in the combined report.
+The retained `PayoffExpansionListTile` layout is excluded from line coverage
+because the current transaction list uses `PayoffTile`. The merge applies the
+Dart coverage ignore range to both Flutter and Patrol results.
 
 | Suite | Passing tests | Dart lines covered |
 | --- | ---: | ---: |
-| Flutter unit, widget, and local integration | 132 | 3,639 / 3,797 (95.8%) |
-| Flutter plus Android gallery, camera, and sharing | 135 | 3,697 / 3,798 (97.3%) |
-| Flutter, Android, live dev backend, and simulated release startup | 138 | 3,718 / 3,798 (97.9%) |
+| Flutter unit, widget, and local integration | 144 | 3,692 / 3,860 (95.6%) |
+| Flutter plus Android gallery, camera, and sharing | 147 | 3,750 / 3,861 (97.1%) |
+| Flutter, Android, live dev backend, and simulated release startup | 150 | 3,772 / 3,861 (97.7%) |
 
 The test count lists distinct tests. The simulated release run reuses the
 startup tests from the Flutter suite and adds one release-only editor test.
+The Android staging journeys run separately from this line coverage baseline.
 
 The baseline counts Dart source lines reported by the coverage tools. The
 Android tests run on API 36. Sign-in recovery, storage, and sync retry tests use a
