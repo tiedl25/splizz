@@ -363,6 +363,46 @@ void main() {
   });
 
   test(
+    'logout still signs out and resets local data if image cleanup fails',
+    () async {
+      await openTrip();
+      await startLocalSignedInSession();
+      final paths = PathProviderPlatform.instance as _TemporaryPaths;
+      paths.failNextDocumentsLookup = true;
+      final warnings = store.logger.onRecord.firstWhere(
+        (record) =>
+            record.message == 'Failed to delete local images during logout.',
+      );
+      await store.logout();
+      db = await store.database;
+      expect((await warnings).error, isA<StateError>());
+      expect(Supabase.instance.client.auth.currentSession, isNull);
+      expect(store.logoutInProgress, isFalse);
+      expect(await store.getItems(), isEmpty);
+    },
+  );
+
+  test('logout recovers an offline database when the previous connection is already closed', () async {
+    await openTrip();
+    await startLocalSignedInSession();
+    await db.close();
+    final warning = store.logger.onRecord.firstWhere(
+      (record) =>
+          record.message ==
+          'Failed to disconnect and clear PowerSync during logout.',
+    );
+    await store.logout();
+    db = await store.database;
+    expect(
+      (await warning.timeout(const Duration(seconds: 2))).error,
+      isNotNull,
+    );
+    expect(Supabase.instance.client.auth.currentSession, isNull);
+    expect(store.logoutInProgress, isFalse);
+    expect(await store.getItems(), isEmpty);
+  });
+
+  test(
     'sign-in migration cannot touch offline data without an account',
     () async {
       await openTrip();
@@ -477,6 +517,25 @@ void main() {
     },
   );
 
+  testWidgets('auth screen lets users continue offline', (tester) async {
+    await prefs.setBool('offline', false);
+    await tester.pumpWidget(
+      MaterialApp(
+        initialRoute: '/auth',
+        routes: {
+          '/': (_) => const Scaffold(body: Text('Offline home')),
+          '/auth': (_) => AuthView(prefs: prefs),
+        },
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text(continueWithoutAccount));
+    await tester.tap(find.text(continueWithoutAccount));
+    await tester.pumpAndSettle();
+    expect(prefs.getBool('offline'), isTrue);
+    expect(find.text('Offline home'), findsOneWidget);
+  });
+
   test(
     'a signed-in group creator gets full access and a queued photo',
     () async {
@@ -498,4 +557,163 @@ void main() {
     },
   );
 
+  testWidgets(
+    'a rejected sign-in stays on the auth screen and shows the error',
+    (tester) async {
+      await prefs.setBool('offline', false);
+      await tester.pumpWidget(MyApp(sharedPreferences: prefs));
+      expect(find.byType(AuthView), findsOneWidget);
+      final fields = find.byType(TextFormField);
+      await tester.enterText(fields.first, 'alex@example.com');
+      await tester.enterText(fields.at(1), 'incorrect-password');
+      final submit = find.byType(ElevatedButton);
+      await tester.ensureVisible(submit);
+      await tester.tap(submit);
+      await waitForWidget(tester, find.text('Invalid login credentials'));
+      expect(signInRequests, 1);
+      expect(find.byType(AuthView), findsOneWidget);
+      expect(Supabase.instance.client.auth.currentSession, isNull);
+      expect(prefs.getBool('offline'), isFalse);
+      await tester.pump(const Duration(seconds: 6));
+    },
+  );
+
+  testWidgets('sign-up asks the user to verify their email before continuing', (
+    tester,
+  ) async {
+    await prefs.setBool('offline', false);
+    await tester.pumpWidget(MyApp(sharedPreferences: prefs));
+    final toggle = find.byKey(const ValueKey('toggleSignInButton'));
+    await tester.ensureVisible(toggle);
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    final fields = find.byType(TextFormField);
+    await tester.enterText(fields.first, 'new@example.com');
+    await tester.enterText(fields.at(1), 'test-password');
+    final submit = find.byType(ElevatedButton);
+    await tester.ensureVisible(submit);
+    await tester.tap(submit);
+    await waitForWidget(tester, find.text(checkEmail));
+    expect(signUpRequests.single['email'], 'new@example.com');
+    expect(signInRequests, 0);
+    expect(find.byType(AuthView), findsOneWidget);
+    expect(Supabase.instance.client.auth.currentSession, isNull);
+    await tester.pump(const Duration(seconds: 6));
+  });
+
+  testWidgets(
+    'password sign-in shows loading until the offline ledger is imported',
+    (tester) async {
+      await prepareDetail(tester);
+      allowTestSignIn = true;
+      final startImport = Completer<void>();
+      final imported = Completer<void>();
+      addTearDown(() async {
+        await Supabase.instance.client.auth.signOut(scope: SignOutScope.local);
+        await db.disconnectAndClear();
+        await db.updateSchema(localSchema);
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          initialRoute: '/auth',
+          routes: {
+            '/': (_) => const Scaffold(body: Text('Signed-in home')),
+            '/auth': (_) => AuthView(
+              prefs: prefs,
+              importOfflineData: () async {
+                await startImport.future;
+                await store.login(synchronize: (_) async {});
+                imported.complete();
+              },
+            ),
+          },
+        ),
+      );
+      final fields = find.byType(TextFormField);
+      await tester.enterText(fields.first, 'alex@example.com');
+      await tester.enterText(fields.at(1), 'test-password');
+      final submit = find.byType(ElevatedButton);
+      await tester.ensureVisible(submit);
+      await tester.tap(submit);
+      await tester.pump();
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      expect(find.text('Signed-in home').hitTestable(), findsNothing);
+      startImport.complete();
+      await waitForWidget(tester, find.text('Signed-in home').hitTestable());
+      expect(imported.isCompleted, isTrue);
+      expect(signInRequests, 1);
+      expect(find.byType(AuthView, skipOffstage: false), findsNothing);
+      final grant = await tester.runAsync(
+        () => store.getPermission('trip', 'alex'),
+      );
+      expect(grant?.fullAccess, isTrue);
+    },
+  );
+
+  testWidgets('settings sign-in leaves offline mode and opens auth', (
+    tester,
+  ) async {
+    await tester.pumpWidget(MyApp(sharedPreferences: prefs));
+    await waitForWidget(tester, find.text(noItemsInList));
+    await tester.tap(find.byIcon(Icons.settings));
+    final signInTile = find.widgetWithText(ListTile, login);
+    await waitForWidget(tester, signInTile);
+    await tester.ensureVisible(signInTile);
+    await tester.tap(signInTile);
+    await waitForWidget(tester, find.byType(AuthView));
+    expect(prefs.getBool('offline'), isFalse);
+    expect(find.byType(MasterView, skipOffstage: false), findsNothing);
+  });
+
+  testWidgets('settings can cancel logout and then sign out', (tester) async {
+    await tester.runAsync(restoreTestSession);
+    await prefs.setBool('offline', false);
+    await tester.pumpWidget(MyApp(sharedPreferences: prefs));
+    await waitForWidget(tester, find.text(noItemsInList));
+    await tester.tap(find.byIcon(Icons.settings));
+    final signOutTile = find.widgetWithText(ListTile, logout);
+    await waitForWidget(tester, signOutTile);
+    await tester.ensureVisible(signOutTile);
+    await tester.tap(signOutTile);
+    await tester.pumpAndSettle();
+    expect(find.text(logoutDialogTitle), findsOneWidget);
+    await tester.tap(find.text(dialogCancel));
+    await tester.pumpAndSettle();
+    expect(find.text(logoutDialogTitle), findsNothing);
+    expect(Supabase.instance.client.auth.currentSession, isNotNull);
+    await tester.tap(signOutTile);
+    await tester.pumpAndSettle();
+    final confirm = tester.widget<CustomDialog>(find.byType(CustomDialog));
+    await tester.runAsync(() async {
+      await confirm.onConfirmed!();
+      db = await store.database;
+    });
+    await waitForWidget(tester, find.byType(AuthView));
+    expect(Supabase.instance.client.auth.currentSession, isNull);
+    expect(prefs.getBool('offline'), isFalse);
+  });
+
+  testWidgets(
+    'settings switches apply dark mode and persist manual preferences',
+    (tester) async {
+      await prefs.setBool('systemTheme', true);
+      await prefs.setBool('darkMode', false);
+      await tester.pumpWidget(MyApp(sharedPreferences: prefs));
+      await waitForWidget(tester, find.text(noItemsInList));
+      await tester.tap(find.byIcon(Icons.settings));
+      await waitForWidget(tester, find.text('3.0.2'));
+      final manual = find.widgetWithText(SwitchListTile, darkModeText);
+      expect(tester.widget<SwitchListTile>(manual).onChanged, isNull);
+      await tester.tap(find.text(useSystemTheme));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(darkModeText));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<MaterialApp>(find.byType(MaterialApp)).themeMode,
+        ThemeMode.dark,
+      );
+      expect(prefs.getBool('systemTheme'), isFalse);
+      expect(prefs.getBool('darkMode'), isTrue);
+    },
+  );
 }

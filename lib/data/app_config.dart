@@ -2,8 +2,8 @@
 import 'package:flutter/foundation.dart';
 
 class AppConfig {
-  /// Temporarily set this to true to simulate Release Mode while debugging.
-  static const bool simulateRelease = false;
+  /// Exercise release-only app behavior with a debug or test build.
+  static const bool simulateRelease = bool.fromEnvironment('SPLIZZ_SIMULATE_RELEASE');
 
   /// Use this instead of kDebugMode across your app.
   static bool get isDebug => kDebugMode && !simulateRelease;

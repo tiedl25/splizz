@@ -3,7 +3,6 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:flutter_custom_tabs/flutter_custom_tabs.dart';
 import 'package:splizz/bloc/settingsview_states.dart';
 import 'package:splizz/resources/strings.dart';
 import 'package:splizz/ui/widgets/uiModels.dart';
@@ -34,22 +33,6 @@ class SettingsView extends StatelessWidget {
         );
       },
     );
-  }
-
-  Future<void> showPrivacyPolicy(BuildContext context) async {
-    final cubit = context.read<SettingsViewCubit>();
-
-    await launchUrl(
-      Uri.parse("https://tmc.tiedl.rocks/splizz/dsgvo"),
-      customTabsOptions: CustomTabsOptions(
-        urlBarHidingEnabled: false,
-        instantAppsEnabled: true,
-        closeButton: CustomTabsCloseButton(position: CustomTabsCloseButtonPosition.end),
-        showTitle: true,
-      )
-    );
-
-    cubit.closePrivacyPolicy();
   }
 
   Future<void> showPrivacyPolicyWebView(BuildContext context) async {
@@ -128,18 +111,23 @@ class SettingsView extends StatelessWidget {
     );
   }
 
+  Widget _settingsSection(BuildContext context, {required Widget child}) {
+    return Padding(
+      padding: const EdgeInsets.all(10),
+      child: Material(
+        color: Theme.of(context).colorScheme.surfaceContainer,
+        borderRadius: BorderRadius.circular(20),
+        clipBehavior: Clip.antiAlias,
+        child: Padding(padding: const EdgeInsets.all(5), child: child),
+      ),
+    );
+  }
+
   Widget themeSegment(systemTheme, darkMode, BuildContext context) {
     final cubit = context.read<SettingsViewCubit>();
 
-    return Container(
-      margin: const EdgeInsets.all(10),
-      padding: const EdgeInsets.all(5),
-      decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surfaceContainer,
-        border: Border.all(
-          style: BorderStyle.none,
-        ),
-        borderRadius: BorderRadius.circular(20)),
+    return _settingsSection(
+      context,
       child: Column(
         children: [
           SwitchListTile(
@@ -170,15 +158,8 @@ class SettingsView extends StatelessWidget {
   Widget infoSegment(String version, BuildContext context) {
     final cubit = context.read<SettingsViewCubit>();
 
-    return Container(
-      margin: const EdgeInsets.all(10),
-      padding: const EdgeInsets.all(5),
-      decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surfaceContainer,
-        border: Border.all(
-          style: BorderStyle.none,
-        ),
-        borderRadius: BorderRadius.circular(20)),
+    return _settingsSection(
+      context,
       child: Column(
         children: [
           ListTile(
@@ -203,15 +184,8 @@ class SettingsView extends StatelessWidget {
   Widget userSegment(BuildContext context) {
     final cubit = context.read<SettingsViewCubit>();
 
-    return Container(
-      margin: const EdgeInsets.all(10),
-      padding: const EdgeInsets.all(5),
-      decoration: BoxDecoration(
-          color: Theme.of(context).colorScheme.surfaceContainer,
-          border: Border.all(
-            style: BorderStyle.none,
-          ),
-          borderRadius: BorderRadius.circular(20)),
+    return _settingsSection(
+      context,
       child: Supabase.instance.client.auth.currentSession != null
         ? ListTile(
             title: Text(logout),
@@ -227,15 +201,8 @@ class SettingsView extends StatelessWidget {
   }
 
   Widget donationSegment(BuildContext context) {
-    return Container(
-      margin: const EdgeInsets.all(10),
-      padding: const EdgeInsets.all(5),
-      decoration: BoxDecoration(
-          color: Theme.of(context).colorScheme.surfaceContainer,
-          border: Border.all(
-            style: BorderStyle.none,
-          ),
-          borderRadius: BorderRadius.circular(20)),
+    return _settingsSection(
+      context,
       child: Column(
         children: [
           ListTile(

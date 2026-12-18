@@ -17,7 +17,7 @@ import 'package:splizz/ui/theme/dark_theme.dart';
 import 'package:splizz/ui/theme/light_theme.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-void main() async {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
@@ -42,46 +42,34 @@ void main() async {
 
   // Ensure offline setting exists
   if (sharedPreferences.getBool('offline') == null) {
-    sharedPreferences.setBool('offline', false);
+    await sharedPreferences.setBool('offline', false);
   }
 
   if (!AppConfig.isDebug) {
-    try {
-      // 1. Check for updates
-      final updateInfo = await InAppUpdate.checkForUpdate();
-
-      if (updateInfo.updateAvailability == UpdateAvailability.updateAvailable) {
-        
-        // 2. Handle Immediate Update
-        if (updateInfo.immediateUpdateAllowed) {
-          final result = await InAppUpdate.performImmediateUpdate();
-          if (result == AppUpdateResult.success) {
-            // App Update successful
-          }
-          
-        // 3. Handle Flexible Update
-        } else if (updateInfo.flexibleUpdateAllowed) {
-          final result = await InAppUpdate.startFlexibleUpdate();
-          if (result == AppUpdateResult.success) {
-            // Flexible download finished, now install it
-            await InAppUpdate.completeFlexibleUpdate();
-          }
-        }
-      }
-    } on PlatformException catch (e) {
-      // This catches the -6 error (low battery/storage) and other Play Store issues
-      print('Play Store Update Error: ${e.code} - ${e.message}');
-      
-      if (e.message?.contains('-6') ?? false) {
-        // Optional: Show a subtle toast telling the user to charge their phone or free up space
-      }
-    } catch (e) {
-      // Catches any other unexpected errors
-      print('Unknown update error: $e');
-    }
+    await checkAppUpdate();
   }
 
   runApp(MyApp(sharedPreferences: sharedPreferences));
+}
+
+Future<void> checkAppUpdate() async {
+  try {
+    final update = await InAppUpdate.checkForUpdate();
+    if (update.updateAvailability != UpdateAvailability.updateAvailable) return;
+
+    if (update.immediateUpdateAllowed) {
+      await InAppUpdate.performImmediateUpdate();
+    } else if (update.flexibleUpdateAllowed) {
+      final result = await InAppUpdate.startFlexibleUpdate();
+      if (result == AppUpdateResult.success) {
+        await InAppUpdate.completeFlexibleUpdate();
+      }
+    }
+  } on PlatformException catch (error) {
+    debugPrint('Play Store Update Error: ${error.code} - ${error.message}');
+  } catch (error) {
+    debugPrint('Unknown update error: $error');
+  }
 }
 
 class MyApp extends StatelessWidget {

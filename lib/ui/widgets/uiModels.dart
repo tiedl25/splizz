@@ -97,6 +97,9 @@ Future<void> showLoadingEntry({
 }) async {
   final overlayEntry = OverlayLoadingScreen();
   Overlay.of(context).insert(overlayEntry);
-  await onWait();
-  overlayEntry.remove();
+  try {
+    await onWait();
+  } finally {
+    overlayEntry.remove();
+  }
 }

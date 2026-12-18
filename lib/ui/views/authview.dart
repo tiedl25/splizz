@@ -10,17 +10,20 @@ class AuthView extends StatelessWidget {
   late BuildContext context;
 
   final SharedPreferences prefs;
+  final Future<void> Function()? importOfflineData;
 
-  AuthView({super.key, required this.prefs});
+  AuthView({super.key, required this.prefs, this.importOfflineData});
 
-  get emailAuth => SupaEmailAuth(
+  SupaEmailAuth get emailAuth => SupaEmailAuth(
     redirectTo: kIsWeb ? null : "splizz://de.tmc.splizz",
-    onSignInComplete: (res) async {
+    onSignInComplete: (_) async {
+      final currentContext = context;
       await showLoadingEntry(
-        context: context, 
-        onWait: () async => await DatabaseHelper.instance.login()
+        context: currentContext,
+        onWait: importOfflineData ?? DatabaseHelper.instance.login,
       );
-      Navigator.pushNamedAndRemoveUntil(context, '/', (route) => false);
+      if (!currentContext.mounted) return;
+      Navigator.pushNamedAndRemoveUntil(currentContext, '/', (route) => false);
     },
     onSignUpComplete: (res) => showOverlayMessage(
         context: context, 
