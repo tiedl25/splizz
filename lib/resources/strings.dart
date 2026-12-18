@@ -57,6 +57,7 @@ const String enterDescription = "Please enter a description!";
 const String yesterday = "Yesterday";
 const String today = "Today";
 const String imageCropperTitle = "Crop";
+const String cameraAccessUnavailable = "Camera access is unavailable. You can choose a photo from the gallery.";
 const String member = "Member";
 const String title = "Title";
 const String itemDialogTitle = "Create a new Splizz";

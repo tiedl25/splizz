@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:image_cropper/image_cropper.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:splizz/bloc/detailview_states.dart';
@@ -8,8 +9,23 @@ import 'package:splizz/resources/strings.dart';
 
 Future<void> imagePickCropper(imageSource, context, Function(CroppedFile?) onImageCropped, {bool isDarkTheme = false}) async {
   final picker = ImagePicker();
-  final imageFilePath = (await picker.pickImage(source: imageSource));
-  if (imageFilePath == null) return;
+  final XFile? imageFilePath;
+  try {
+    imageFilePath = await picker.pickImage(source: imageSource);
+  } on PlatformException catch (error) {
+    if (imageSource != ImageSource.camera ||
+        (error.code != 'camera_access_denied' &&
+            error.code != 'camera_access_restricted')) {
+      rethrow;
+    }
+    if (context.mounted) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        const SnackBar(content: Text(cameraAccessUnavailable)),
+      );
+    }
+    return;
+  }
+  if (imageFilePath == null || !context.mounted) return;
 
   final croppedImage = await ImageCropper().cropImage(
     sourcePath: imageFilePath.path,
