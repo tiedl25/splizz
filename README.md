@@ -247,6 +247,12 @@ Keep the test passwords in the environment. The app bundles `keys.env`, so it
 should contain only the existing client configuration. The runner is separate
 from the offline suite and its coverage baseline.
 
+Apply the [atomic expense edit migration](supabase/migrations/20261218000000_save_expense_edit.sql)
+before running the updated live tests or deploying the updated app. The new
+uploader sends each edit and its complete split list in one RPC. Older builds
+can continue using the existing table writes. Separate writes from those
+builds can still overlap.
+
 To include the live Dart paths in a separate report, run these commands after
 the Flutter and Android coverage run on the same source revision. The startup
 test can also exercise the non-debug startup and editor controls with a simulated Play Store.
