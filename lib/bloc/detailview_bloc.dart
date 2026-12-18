@@ -250,27 +250,24 @@ class DetailViewCubit extends Cubit<DetailViewState> {
     return false;
   }
 
-  showLink(email) async {
-    final newState = state.copyWith();
-    if (email.isEmpty){
-      emit(DetailViewShareDialogShowSnackBar(item: state.item, message: emailCannotBeEmpty));
-      emit(newState);
-      return;
-    }
+  Future<void> showLink(String email) async {
+    final sharing = state as DetailViewShareDialog;
+    final address = email.trim();
+    final result = await DatabaseHelper.instance.addPermission(
+      User(
+        itemId: sharing.item.id,
+        fullAccess: sharing.fullAccess,
+        userEmail: address.isEmpty ? null : address,
+        expirationDate: DateTime.now().add(const Duration(days: 1)),
+      ),
+    );
 
-    User permission = User(
-      itemId: state.item.id,
-      fullAccess: (state as DetailViewShareDialog).fullAccess,
-      userEmail: email,
-      expirationDate: DateTime.now().add(const Duration(days: 1)));
-    final result = await DatabaseHelper.instance.addPermission(permission);
-
-    //final newState = state.copyWith();
-
+    if (isClosed || state is! DetailViewShareDialog) return;
+    final newState = state;
     if (!result.isSuccess)
       emit(DetailViewShareDialogShowSnackBar(item: state.item, message: result.message!));
     else {
-      permission = result.value!;
+      final User permission = result.value!;
       String message = invitedToSplizz;
       message += 'https://tmc.tiedl.rocks/splizz?id=${permission.id}';
       emit(DetailViewShareDialogShowLink(item: state.item, message: message));

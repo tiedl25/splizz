@@ -43,7 +43,11 @@ const String paypal2 = "Let Elon bring me money!";
 const String settingsViewTitle = "Settings";
 const String dialogDismiss = "Dismiss";
 const String invitedToSplizz = "You are invited to a Splizz. Accept by opening this link.\n\n";
-const String emailCannotBeEmpty = "Email cannot be empty!";
+const String optionalInvitationEmail = "Email (optional)";
+const String reusableInvitationHint =
+    "Leave email blank to let anyone with the link join with the access selected below. The link expires after 24 hours.";
+const String invitationConnectionRequired =
+    "Could not reach the invitation service. Check your connection and try again.";
 const String addMin2Members = "Please add at least two members!";
 const String enterTitle = "Please enter a title!";
 const String selectMin1Member = "Please select at least one member!";

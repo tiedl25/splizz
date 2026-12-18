@@ -38,7 +38,8 @@ class ShareDialog extends StatelessWidget {
 
     return BlocConsumer<DetailViewCubit, DetailViewState>(
       bloc: cubit,
-      listenWhen: (_, current) => current is DetailViewShowSnackBar,
+      listenWhen: (_, current) => current is DetailViewShareDialogShowSnackBar ||
+          current is DetailViewShareDialogShowLink,
       listener: (context, state) {
         switch (state.runtimeType) {
           case DetailViewShareDialogShowSnackBar:
@@ -68,13 +69,12 @@ class ShareDialog extends StatelessWidget {
                   controller: tfController,
                   decoration: TfDecorationModel(
                     context: context,
-                    title: email,
-                    //icon: IconButton(
-                    //  icon: const Icon(Icons.copy),
-                    //  color: Colors.black45,
-                    //  onPressed: () async => cubit.showLink(tfController.text),
-                    //),
+                    title: optionalInvitationEmail,
                   ),
+                ),
+                const Padding(
+                  padding: EdgeInsets.only(top: 8),
+                  child: Text(reusableInvitationHint),
                 ),
                 SizedBox(
                   height: 10,

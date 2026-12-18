@@ -317,6 +317,104 @@ void main() {
     },
   );
 
+  test('signed-out users cannot create or accept an invitation', () async {
+    final store = DatabaseHelper.instance;
+    final invitation = User(itemId: 'trip', userEmail: 'sam@example.com');
+    expect(
+      (await store.addPermission(invitation, db: db)).message,
+      notAuthorized,
+    );
+    expect(
+      (await store.confirmPermission(invitation.id, db: db)).message,
+      logInForSharing,
+    );
+    expect(await db.getAll('SELECT * FROM shared'), isEmpty);
+  });
+
+  test(
+    'reissuing a pending invitation updates its access and expiration',
+    () async {
+      await restoreTestSession();
+      final store = DatabaseHelper.instance;
+      final expires = DateTime.utc(2030, 6, 12);
+      final invitation = User(
+        id: 'original',
+        itemId: 'trip',
+        userEmail: 'sam@example.com',
+        expirationDate: expires,
+      );
+      expect((await store.addPermission(invitation, db: db)).isSuccess, isTrue);
+
+      final reissue = User(
+        id: 'replacement',
+        itemId: 'trip',
+        userEmail: 'sam@example.com',
+        fullAccess: true,
+        expirationDate: expires.add(const Duration(days: 1)),
+      );
+      expect((await store.addPermission(reissue, db: db)).isSuccess, isTrue);
+      final saved = User.fromMap(
+        (await db.getAll('SELECT * FROM shared')).single,
+      );
+      expect(saved.id, invitation.id);
+      expect(saved.fullAccess, isTrue);
+      expect(saved.expirationDate, reissue.expirationDate);
+
+      final selfInvite = User(itemId: 'trip', userEmail: 'alex@example.com');
+      expect(
+        (await store.addPermission(selfInvite, db: db)).message,
+        cannotShareWithYourself,
+      );
+      expect(requests, isEmpty);
+    },
+  );
+
+  test(
+    'only the invited email can claim access and a claim cannot be repeated',
+    () async {
+      await restoreTestSession();
+      final store = DatabaseHelper.instance;
+      final other = User(
+        id: 'other',
+        itemId: 'other-trip',
+        userEmail: 'sam@example.com',
+        expirationDate: DateTime.utc(2030),
+      );
+      final own = User(
+        id: 'own',
+        itemId: 'trip',
+        userEmail: 'alex@example.com',
+        expirationDate: DateTime.utc(2030),
+        fullAccess: true,
+      );
+      for (final invite in [other, own]) {
+        await db.execute(
+          'INSERT INTO shared (item_id, user_id, full_access, user_email, expiration_date, id) VALUES (?, ?, ?, ?, ?, ?)',
+          invite.toMap().values.toList(),
+        );
+      }
+      expect(
+        (await store.confirmPermission(other.id, db: db)).message,
+        notAuthorized,
+      );
+      expect((await store.confirmPermission(own.id, db: db)).isSuccess, isTrue);
+
+      final permission = await store.getPermission('trip', 'alex', db: db);
+      expect(permission.id, own.id);
+      expect(permission.fullAccess, isTrue);
+      expect(permission.expirationDate, isNull);
+      expect(
+        (await store.confirmPermission(own.id, db: db)).message,
+        itemAlreadyAdded,
+      );
+      expect(
+        (await store.addPermission(own, db: db)).message,
+        cannotShareWithYourself,
+      );
+      expect(requests, isEmpty);
+    },
+  );
+
   test(
     'retries a partially uploaded batch without losing its remaining writes',
     () async {
@@ -386,4 +484,69 @@ void main() {
     },
   );
 
+  test('a reusable invitation is claimed on the server without a local invitation row', () async {
+    await restoreTestSession();
+    final store = DatabaseHelper.instance;
+    reusableClaimStatus = 'joined';
+    expect(
+      (await store.confirmPermission('link-token', db: db)).isSuccess,
+      isTrue,
+    );
+    reusableClaimStatus = 'already_joined';
+    expect(
+      (await store.confirmPermission('link-token', db: db)).message,
+      itemAlreadyAdded,
+    );
+    expect(await db.getAll('SELECT * FROM shared'), isEmpty);
+    expect(
+      requests.map((request) => jsonDecode(request.body)),
+      List.filled(2, {'invitation_id': 'link-token'}),
+    );
+  });
+
+  test('reusable link failures distinguish access denial from a connection failure', () async {
+    await restoreTestSession();
+    final store = DatabaseHelper.instance;
+    for (final (error, message) in [
+      ('42501', notAuthorized),
+      ('PGRST202', invitationConnectionRequired),
+      ('network', invitationConnectionRequired),
+    ]) {
+      reusableRpcError = error;
+      expect(
+        (await store.addPermission(User(itemId: 'trip'), db: db)).message,
+        message,
+      );
+      expect((await store.confirmPermission('token', db: db)).message, message);
+    }
+    expect(await db.getAll('SELECT * FROM shared'), isEmpty);
+  });
+
+  test('missing and expired invitation links cannot grant access', () async {
+    await restoreTestSession();
+    final store = DatabaseHelper.instance;
+    final expired = User(
+      id: 'expired',
+      itemId: 'trip',
+      userEmail: 'alex@example.com',
+      expirationDate: DateTime.utc(2000),
+      fullAccess: true,
+    );
+    await db.execute(
+      'INSERT INTO shared (item_id, user_id, full_access, user_email, expiration_date, id) VALUES (?, ?, ?, ?, ?, ?)',
+      expired.toMap().values.toList(),
+    );
+    expect(
+      (await store.confirmPermission('missing', db: db)).message,
+      notAuthorized,
+    );
+    expect(
+      (await store.confirmPermission(expired.id, db: db)).message,
+      notAuthorized,
+    );
+    expect(
+      (await db.getAll('SELECT user_id FROM shared')).single['user_id'],
+      isNull,
+    );
+  });
 }

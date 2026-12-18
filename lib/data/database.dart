@@ -564,16 +564,21 @@ class DatabaseHelper {
   }
 
   Future<Result> addPermission(User permission, {dynamic db}) async {
-    db = db ?? await instance.database;
-
     if (currentUser == null) {
       return Result.failure(notAuthorized);
+    }
+
+    if (permission.userEmail == null) {
+      final itemId = permission.itemId;
+      if (itemId == null) return Result.failure(notAuthorized);
+      return _createReusableInvitation(itemId, permission.fullAccess);
     }
 
     if (permission.userEmail == currentUser!.email) {
       return Result.failure(cannotShareWithYourself);
     }
 
+    db = db ?? await instance.database;
     final row = await db.getAll(
         'SELECT * FROM shared WHERE item_id = ? and user_email = ?',
         [permission.itemId, permission.userEmail]);
@@ -605,51 +610,69 @@ class DatabaseHelper {
     return Result.success(permission);
   }
 
+  Future<Result> _createReusableInvitation(String itemId, bool fullAccess) async {
+    try {
+      final id = await Supabase.instance.client.rpc<String>(
+        'create_reusable_item_invitation',
+        params: {'target_item_id': itemId, 'grant_full_access': fullAccess},
+      );
+      return Result.success(User(id: id, itemId: itemId, fullAccess: fullAccess));
+    } on PostgrestException catch (error) {
+      return Result.failure(
+        error.code == '42501' ? notAuthorized : invitationConnectionRequired,
+      );
+    } on Exception {
+      return Result.failure(invitationConnectionRequired);
+    }
+  }
+
   Future<Result> confirmPermission(String permissionId, {dynamic db}) async {
+    if (!loggedIn) return Result.failure(logInForSharing);
     db = db ?? await instance.database;
 
-    if (!loggedIn) {
-      return Result.failure(logInForSharing);
-    }
-
     final row =
-        await db.get('SELECT * FROM shared WHERE id = ?', [permissionId]);
-    if (row.isEmpty) return Result.failure(notAuthorized);
-    User permission = User.fromMap(row);
-
-    if (permission.userEmail != null) {
-      if (permission.userEmail != currentUser?.email)
-        return Result.failure(notAuthorized);
-
-      permission.userId = currentUser?.id;
-      permission.expirationDate = null;
-
-      final row2 = await db.getAll(
-          'SELECT * FROM shared WHERE item_id = ? AND user_id = ?',
-          [permission.itemId, permission.userId]);
-      if (row2.isNotEmpty) return Result.failure(itemAlreadyAdded);
-
-      await db.execute(
-          'UPDATE shared SET item_id = ?, user_id = ?, full_access = ?, user_email = ?, expiration_date = ? WHERE id = ?',
-          permission.toMap().values.toList());
-    } else {
-      permission = User(
-        itemId: permission.itemId,
-        userId: permission.userId,
-        fullAccess: permission.fullAccess,
-        userEmail: currentUser?.email,
-      );
-
-      final row2 = await db.getAll(
-          'SELECT * FROM shared WHERE item_id = ? AND user_id = ?',
-          [permission.itemId, permission.userId]);
-      if (row2.isNotEmpty) return Result.failure(itemAlreadyAdded);
-
-      await db.execute(
-          'INSERT INTO shared (item_id, user_id, full_access, user_email, expiration_date, id) VALUES (?, ?, ?, ?, ?, ?)',
-          permission.toMap().values.toList());
+        await db.getOptional('SELECT * FROM shared WHERE id = ?', [permissionId]);
+    if (row == null ||
+        (row['user_email'] as String?)?.trim().isNotEmpty != true) {
+      try {
+        final status = await Supabase.instance.client.rpc<String>(
+          'claim_reusable_item_invitation',
+          params: {'invitation_id': permissionId},
+        );
+        return switch (status) {
+          'joined' => Result.success(null),
+          'already_joined' => Result.failure(itemAlreadyAdded),
+          _ => Result.failure(notAuthorized),
+        };
+      } on PostgrestException catch (error) {
+        return Result.failure(
+          error.code == '42501' ? notAuthorized : invitationConnectionRequired,
+        );
+      } on Exception {
+        return Result.failure(invitationConnectionRequired);
+      }
     }
 
+    final permission = User.fromMap(row);
+    final expiration = permission.expirationDate;
+    if (permission.userEmail != currentUser?.email ||
+        (expiration != null && !expiration.isAfter(DateTime.now()))) {
+      return Result.failure(notAuthorized);
+    }
+
+    permission.userId = currentUser?.id;
+    permission.expirationDate = null;
+
+    final existing = await db.getOptional(
+      'SELECT id FROM shared WHERE item_id = ? AND user_id = ?',
+      [permission.itemId, permission.userId],
+    );
+    if (existing != null) return Result.failure(itemAlreadyAdded);
+
+    await db.execute(
+      'UPDATE shared SET item_id = ?, user_id = ?, full_access = ?, user_email = ?, expiration_date = ? WHERE id = ?',
+      permission.toMap().values.toList(),
+    );
     return Result.success(null);
   }
 
