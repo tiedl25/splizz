@@ -573,6 +573,99 @@ void main() {
     },
   );
 
+  test('validates new group title and members before saving', () async {
+    final (master, _) = await openTrip();
+    master.showItemDialog();
+    expect((await master.addItem()).message, enterTitle);
+    master.updateItemTitle('Weekend');
+    master.addMember(1, 'Alex');
+    expect((await master.addItem()).message, addMin2Members);
+    master.dismissItemDialog();
+    expect((master.state as MasterViewLoaded).items.map((item) => item.name), [
+      'Trip',
+    ]);
+  });
+
+  for (final fullAccess in [true, false]) {
+    test(
+      fullAccess
+          ? 'deleting a group removes its ledger and grants'
+          : 'leaving a group removes only the current member grant',
+      () async {
+        final (master, detail) = await openTrip();
+        final expense = Transaction(
+          id: 'fare',
+          itemId: 'trip',
+          memberId: 'alex',
+          description: 'Fare',
+          date: DateTime.utc(2025, 6, 12),
+          value: 10,
+          operations: [
+            Operation(
+              itemId: 'trip',
+              transactionId: 'fare',
+              memberId: 'alex',
+              value: 10,
+            ),
+            Operation(
+              itemId: 'trip',
+              transactionId: 'fare',
+              memberId: 'sam',
+              value: -10,
+            ),
+          ],
+        );
+        await store.insertTransaction(expense);
+        await startLocalSignedInSession();
+        await db.execute(
+          'UPDATE shared SET full_access = ? WHERE item_id = ? AND user_id = ?',
+          [fullAccess ? 1 : 0, 'trip', 'alex'],
+        );
+        await db.execute(
+          'INSERT INTO shared (id, item_id, user_id, full_access) VALUES (?, ?, ?, ?)',
+          ['other-grant', 'trip', 'other-user', fullAccess ? 0 : 1],
+        );
+        await db.execute(
+          'INSERT INTO items (name, image, timestamp, id) VALUES (?, ?, ?, ?)',
+          Item(id: 'other-trip', name: 'Other group').toMap().values.toList(),
+        );
+        await db.execute(
+          'INSERT INTO shared (id, item_id, user_id, full_access) VALUES (?, ?, ?, ?)',
+          ['unrelated', 'other-trip', 'alex', 1],
+        );
+        await master.fetchData();
+
+        await master.deleteItem(
+          (master.state as MasterViewLoaded).items.singleWhere(
+            (item) => item.id == detail.state.item.id,
+          ),
+        );
+        expect(
+          (master.state as MasterViewLoaded).items.map((item) => item.id),
+          ['other-trip'],
+        );
+
+        for (final (table, key, count) in [
+          ('items', 'id', 1),
+          ('members', 'item_id', 2),
+          ('transactions', 'item_id', 1),
+          ('operations', 'item_id', 2),
+        ]) {
+          expect(
+            await db.getAll('SELECT id FROM $table WHERE $key = ?', ['trip']),
+            hasLength(fullAccess ? 0 : count),
+            reason: table,
+          );
+        }
+        expect(
+          (await db.getAll('SELECT id FROM shared ORDER BY id'))
+              .map((row) => row['id']),
+          fullAccess ? ['unrelated'] : ['other-grant', 'unrelated'],
+        );
+      },
+    );
+  }
+
   testWidgets(
     'the share dialog sends addressed and reusable links and shows a denied request',
     (tester) async {
@@ -651,6 +744,45 @@ void main() {
     },
   );
 
+  testWidgets('group row swipe removes only the selected group', (
+    tester,
+  ) async {
+    final (master, _) = (await tester.runAsync(openTrip))!;
+    await tester.runAsync(() async {
+      await db.execute(
+        'INSERT INTO items (name, image, timestamp, id) VALUES (?, ?, ?, ?)',
+        Item(id: 'keep-group', name: 'Keep group').toMap().values.toList(),
+      );
+      await master.fetchData();
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        home: BlocProvider.value(value: master, child: MasterView()),
+      ),
+    );
+    final row = find.ancestor(
+      of: find.text('Trip'),
+      matching: find.byType(DismissTile),
+    );
+    await tester.drag(row, const Offset(-240, 0));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(dismissText).hitTestable());
+    await tester.pump();
+    for (
+      var attempt = 0;
+      attempt < 30 && find.text('Trip').evaluate().isNotEmpty;
+      attempt++
+    ) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+    expect(find.text('Trip'), findsNothing);
+    expect(find.text('Keep group'), findsOneWidget);
+    expect((await tester.runAsync(store.getItems))?.single.id, 'keep-group');
+  });
+
   testWidgets('auth screen lets users continue offline', (tester) async {
     await prefs.setBool('offline', false);
     await tester.pumpWidget(
@@ -718,6 +850,226 @@ void main() {
       expect((await store.getItem(item.id)).image, bytes);
       final pending = await db.getNextCrudTransaction();
       expect(pending?.crud.single.table, 'items');
+    },
+  );
+
+  testWidgets('a group without a photo can enter and cancel edit mode', (
+    tester,
+  ) async {
+    final detail = await prepareDetail(tester);
+    await showDetail(tester, detail);
+    expect(find.byIcon(Icons.image_not_supported), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.edit));
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.camera_alt), findsOneWidget);
+    expect(find.byIcon(Icons.image), findsOneWidget);
+    await tester.enterText(find.byType(TextField), 'Cancelled name');
+    await tester.tap(find.byIcon(Icons.cancel_outlined));
+    await tester.pumpAndSettle();
+    expect(find.text('Trip'), findsOneWidget);
+    expect(find.text('Cancelled name'), findsNothing);
+    expect(find.byIcon(Icons.image_not_supported), findsOneWidget);
+  });
+
+  testWidgets(
+    'a new group keeps its preset after cancellation and saves a gallery crop',
+    (tester) async {
+      const picker = MethodChannel('plugins.flutter.io/image_picker');
+      const cropper = MethodChannel('plugins.hunghd.vn/image_cropper');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      final original = File('images/image_1.jpg').absolute;
+      final cropped = File('images/image_2.jpg').absolute;
+      final requestedSources = <int>[];
+      messenger.setMockMethodCallHandler(picker, (call) async {
+        final source = call.arguments['source'] as int;
+        requestedSources.add(source);
+        return source == ImageSource.gallery.index ? original.path : null;
+      });
+      messenger.setMockMethodCallHandler(cropper, (call) async {
+        expect(call.arguments['source_path'], original.path);
+        return cropped.path;
+      });
+      addTearDown(() {
+        messenger.setMockMethodCallHandler(picker, null);
+        messenger.setMockMethodCallHandler(cropper, null);
+      });
+      final master = await tester.runAsync(() async {
+        final cubit = MasterViewCubit(prefs);
+        addTearDown(cubit.close);
+        await cubit.stream.firstWhere((state) => state is MasterViewLoaded);
+        return cubit;
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          home: BlocProvider.value(value: master!, child: MasterView()),
+        ),
+      );
+      master.showItemDialog();
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.widgetWithText(TextField, title),
+        'Gallery group',
+      );
+      await tester.enterText(
+        find.widgetWithText(TextField, '${member}1'),
+        'Alex',
+      );
+      await tester.enterText(
+        find.widgetWithText(TextField, '${member}2'),
+        'Sam',
+      );
+      await tester.tap(find.byIcon(Icons.camera_alt));
+      await tester.pumpAndSettle();
+      final imagePickerState = master.state as MasterViewItemDialogImagePicker;
+      await tester.tap(find.byIcon(Icons.camera_alt).hitTestable().last);
+      await tester.pumpAndSettle();
+      expect(
+        (master.state as MasterViewItemDialogImagePicker).image,
+        imagePickerState.image,
+      );
+      expect(
+        (master.state as MasterViewItemDialogImagePicker).imageFile,
+        isNull,
+      );
+
+      final galleryButton = find
+          .ancestor(
+            of: find.byIcon(Icons.image).hitTestable(),
+            matching: find.byWidgetPredicate(
+              (widget) => widget is GestureDetector && widget.onTap != null,
+            ),
+          )
+          .first;
+      await tester.runAsync(() async {
+        final selected = master.stream.firstWhere(
+          (state) =>
+              state is MasterViewItemDialogImagePicker &&
+              state.imageFile != null,
+        );
+        tester.widget<GestureDetector>(galleryButton).onTap!();
+        await selected.timeout(const Duration(seconds: 5));
+      });
+      await tester.pumpAndSettle();
+      expect(requestedSources, [
+        ImageSource.camera.index,
+        ImageSource.gallery.index,
+      ]);
+      expect(
+        find.byWidgetPredicate(
+          (widget) =>
+              widget is DecoratedBox &&
+              widget.decoration is BoxDecoration &&
+              (widget.decoration as BoxDecoration).image?.image is MemoryImage,
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(find.text(dialogOk).hitTestable().last);
+      await tester.pumpAndSettle();
+      final createGroup = tester.widget<CustomDialog>(
+        find.byType(CustomDialog).last,
+      );
+      await tester.runAsync(() async => await createGroup.onConfirmed!());
+      await waitForWidget(tester, find.text('Gallery group'));
+      final saved = await tester.runAsync(
+        () => store.getItem((master.state as MasterViewLoaded).items.single.id),
+      );
+      expect(saved?.image, await tester.runAsync(cropped.readAsBytes));
+    },
+  );
+
+  testWidgets(
+    'creates a group, opens it and shows its edited title on return',
+    (tester) async {
+      final master = await tester.runAsync(() async {
+        final master = MasterViewCubit(prefs);
+        addTearDown(master.close);
+        await master.stream.firstWhere((state) => state is MasterViewLoaded);
+        return master;
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          home: BlocProvider.value(value: master!, child: MasterView()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(FloatingActionButton));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byIcon(Icons.add).hitTestable());
+      await tester.pumpAndSettle();
+      expect(find.byType(ItemDialog), findsOneWidget);
+      final originalColors = List<Color>.of(colormap);
+      addTearDown(() => colormap.setAll(0, originalColors));
+      await tester.tap(find.byIcon(Icons.color_lens).first);
+      await tester.pumpAndSettle();
+      tester
+          .widget<BlockPicker>(find.byType(BlockPicker))
+          .onColorChanged(originalColors[4]);
+      await tester.pumpAndSettle();
+      await tester.enterText(find.widgetWithText(TextField, title), 'Weekend');
+      await tester.enterText(
+        find.widgetWithText(TextField, '${member}1'),
+        'Alex',
+      );
+      await tester.enterText(
+        find.widgetWithText(TextField, '${member}2'),
+        'Sam',
+      );
+      await tester.tap(find.byIcon(Icons.camera_alt));
+      await tester.pumpAndSettle();
+      final preset = find.byWidgetPredicate(
+        (widget) =>
+            widget is Image &&
+            widget.image is AssetImage &&
+            (widget.image as AssetImage).assetName == 'images/image_2.jpg',
+      );
+      await tester.ensureVisible(preset);
+      await tester.tap(preset);
+      await tester.tap(find.text(dialogOk).last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(dialogOk));
+      final groupRow = find.descendant(
+        of: find.byType(ItemTile),
+        matching: find.text('Weekend'),
+      );
+      await waitForWidget(tester, groupRow.hitTestable());
+
+      await tester.tap(groupRow.hitTestable());
+      await waitForWidget(tester, find.text('Alex').hitTestable());
+      expect(find.byType(DetailView), findsOneWidget);
+      expect(find.text('Sam'), findsOneWidget);
+      await tester.tap(find.byIcon(Icons.edit));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'Weekend trip');
+      await tester.tap(find.byIcon(Icons.done));
+      await waitForWidget(
+        tester,
+        find
+            .descendant(
+              of: find.byType(AppBar),
+              matching: find.byWidgetPredicate(
+                (widget) => widget is Text && widget.data == 'Weekend trip',
+              ),
+            )
+            .hitTestable(),
+      );
+      await tester.pageBack();
+      await waitForWidget(tester, find.text('Weekend trip').hitTestable());
+      expect(find.byType(MasterView), findsOneWidget);
+      expect(find.text('Weekend'), findsNothing);
+      final rows = await tester.runAsync(
+        () => db.getAll('SELECT name FROM items'),
+      );
+      expect(rows!.single['name'], 'Weekend trip');
+      final saved = await tester.runAsync(() async {
+        final row = await db.get('SELECT id FROM items');
+        return store.getItem(row['id'] as String);
+      });
+      final presetImage = await rootBundle.load('images/image_2.jpg');
+      expect(saved!.image, Uint8List.sublistView(presetImage));
+      expect(
+        saved.members.firstWhere((member) => member.name == 'Alex').color,
+        originalColors[4].toARGB32(),
+      );
     },
   );
 

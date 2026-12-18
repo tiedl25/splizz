@@ -401,15 +401,18 @@ class DetailViewCubit extends Cubit<DetailViewState> {
   }
 
   updateItem() async {
-    Item newItem = Item.copyWith(item: (state as DetailViewEditMode).item, 
-      name: (state as DetailViewEditMode).name?.text, 
-      image: (state as DetailViewEditMode).imageFile);
+    if (!state.item.owner) return;
+    final edit = state as DetailViewEditMode;
+    final imageChanged = edit.imageFile != edit.item.image;
+    Item newItem = Item.copyWith(item: edit.item,
+      name: edit.name?.text,
+      image: edit.imageFile);
 
     final newState = DetailViewLoaded.fromState(state as DetailViewEditMode, unbalanced: checkBalances(newItem.members)).copyWith(item: newItem);
 
     emit(newState);
 
-    await DatabaseHelper.instance.updateItem(newItem, updateImage: true);
+    await DatabaseHelper.instance.updateItem(newItem, updateImage: imageChanged);
 
     masterViewCubit.fetchData();
   }

@@ -283,33 +283,27 @@ class ItemTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(vertical: 2),
-      decoration: BoxDecoration(
-        color: item.balance == null || approximatelyZero(item.balance!)
-          ? Theme.of(context).colorScheme.surfaceContainer
-          : item.balance! > 0
+    final color = item.balance == null || approximatelyZero(item.balance!)
+        ? Theme.of(context).colorScheme.surfaceContainer
+        : item.balance! > 0
             ? Colors.green.shade300
-            : Colors.red.shade300,
-        border: Border.all(style: BorderStyle.none),
-        borderRadius: const BorderRadius.all(Radius.circular(20)),
-      ),
+            : Colors.red.shade300;
+
+    return Material(
+      color: color,
+      borderRadius: BorderRadius.circular(20),
+      clipBehavior: Clip.antiAlias,
       child: ListTile(
-        contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 5),
-        shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.all(Radius.circular(20)),
-        ),
-        tileColor: item.balance == null || approximatelyZero(item.balance!)
-          ? Theme.of(context).colorScheme.surfaceContainer
-          : item.balance! > 0
-            ? Colors.green.shade300
-            : Colors.red.shade300,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 7),
         title: Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Text(
-              item.name,
-              style: const TextStyle(fontSize: 20),
+            Expanded(
+              child: Text(
+                item.name,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 20),
+              ),
             ),
             if(item.balance != null) Text(
               item.balance!.toStringAsFixed(2) + '€',

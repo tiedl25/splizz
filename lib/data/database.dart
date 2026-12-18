@@ -726,7 +726,12 @@ class DatabaseHelper {
     await Future.wait(
         item.members.map((member) => deleteMember(member, db: db)));
 
-    await deleteItemImage(item.id);
+    final storedItem = await db.getOptional(
+      'SELECT image FROM items WHERE id = ?', [item.id],
+    );
+    if (storedItem?['image'] != null) {
+      await deleteItemImage(item.id);
+    }
 
     await db.execute('DELETE FROM items WHERE id = ?', [item.id]);
 
@@ -902,34 +907,4 @@ class DatabaseHelper {
     // 2. Delete local file
     // 3. Remove attachment record
   }
-
-  // Alternative: Remove reference and let queue archive it automatically
-  Future<void> removeItemImageReference(
-    PowerSyncDatabase db,
-    String id,
-  ) async {
-    await db.execute(
-      'UPDATE items SET image = NULL WHERE id = ?',
-      [id],
-    );
-
-    // The watchAttachments callback will detect this change
-    // The queue will automatically archive the unreferenced attachment
-    // After reaching archivedCacheLimit, it will be deleted
-  }
 }
-
-
-
-
-
-
-
-
-
-
-
-//TODO: Rename User class to Permission to avoid confusion with Supabase User. Update all references accordingly.
-//TODO: Remove Overhead brick files
-//TODO: Use Debug Supabase instance with separate powersync connector
-//TODO: Delete Images when logout and delete local database (currently they remain in local storage until overwritten, but won't be accessible)

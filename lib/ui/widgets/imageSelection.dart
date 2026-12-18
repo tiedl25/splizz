@@ -58,9 +58,10 @@ class ImageSelection extends StatelessWidget {
         width: MediaQuery.of(context).size.width,
         height: MediaQuery.of(context).size.width / 2.2,
         decoration: BoxDecoration(
-            image: DecorationImage(
-                    image: MemoryImage(imageFile!), //croppedImage!.image,
-                    fit: BoxFit.fill)),
+            color: Theme.of(context).colorScheme.surfaceContainer,
+            image: imageFile == null
+                ? null
+                : DecorationImage(image: MemoryImage(imageFile), fit: BoxFit.fill)),
         child: Padding(
           padding: const EdgeInsets.only(top: 100),
           child: Row(

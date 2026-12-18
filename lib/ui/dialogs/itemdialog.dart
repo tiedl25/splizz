@@ -102,11 +102,10 @@ class ItemDialog extends StatelessWidget {
                   mainAxisAlignment: MainAxisAlignment.spaceAround,
                   children: [
                       GestureDetector(
-                        onTap: () async {
-                          await imagePickCropper(ImageSource.camera, context, (croppedImage) => cubit.setImage(croppedImage), isDarkTheme: isDarkTheme);
-                          if (imageFile == null) return;
-                          cubit.changeImage(index);
-                        },
+                        onTap: () => imagePickCropper(
+                          ImageSource.camera, context, cubit.setImage,
+                          isDarkTheme: isDarkTheme,
+                        ),
                         child: Icon(Icons.camera_alt,
                             color: imageFile == null
                                 ? Colors.black45
@@ -114,11 +113,10 @@ class ItemDialog extends StatelessWidget {
                             size: 50),
                       ),
                       GestureDetector(
-                        onTap: () async {
-                          await imagePickCropper(ImageSource.gallery, context, (croppedImage) => cubit.setImage(croppedImage), isDarkTheme: isDarkTheme);
-                          if (imageFile == null) return;
-                          cubit.changeImage(index);
-                        },
+                        onTap: () => imagePickCropper(
+                          ImageSource.gallery, context, cubit.setImage,
+                          isDarkTheme: isDarkTheme,
+                        ),
                         child: Icon(Icons.image,
                             color: imageFile == null
                                 ? Colors.black45

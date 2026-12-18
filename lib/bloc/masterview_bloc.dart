@@ -144,9 +144,9 @@ class MasterViewCubit extends Cubit<MasterViewState> {
   }
 
   void dismissItemDialog() {
-    final newState = MasterViewLoaded.fromItemDialog(state as MasterViewItemDialog);
-
-    emit(newState);
+    final current = state;
+    if (current is! MasterViewItemDialog) return;
+    emit(MasterViewLoaded.fromItemDialog(current));
   }
 
   addItem() async {
@@ -239,15 +239,12 @@ class MasterViewCubit extends Cubit<MasterViewState> {
     emit(newState);
   }
 
-  void setImage(CroppedFile? image) async {
-    if (image == null) return;
-
-    final newState = (state as MasterViewItemDialogImagePicker).copyWith(
-      imageFile: await (image.readAsBytes()),
-      image: 0
-    );
-
-    emit(newState);
+  Future<void> setImage(CroppedFile? image) async {
+    if (image == null || state is! MasterViewItemDialogImagePicker) return;
+    final bytes = await image.readAsBytes();
+    final current = state;
+    if (isClosed || current is! MasterViewItemDialogImagePicker) return;
+    emit(current.copyWith(imageFile: bytes, image: 0));
   }
 
   void dismissImagePicker() {
@@ -284,7 +281,7 @@ class MasterViewCubit extends Cubit<MasterViewState> {
     emit(newState);
   }
 
-  void deleteItem(Item item) async {
+  Future<void> deleteItem(Item item) async {
     final newState = (state as MasterViewLoaded).copyWith();
 
     await DatabaseHelper.instance.deleteItem(item);
@@ -324,10 +321,6 @@ class MasterViewCubit extends Cubit<MasterViewState> {
 
   void removeAll() async {
     final newState = (state as MasterViewLoaded).copyWith(items: []);
-
-    //DatabaseHelper.instance.delete();
-
-    //await Future.wait(items.map((item) => DatabaseHelper.instance.deleteItem(item)));
 
     emit(newState);
   }
