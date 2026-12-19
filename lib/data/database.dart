@@ -205,8 +205,10 @@ class DatabaseHelper {
     ];
 
     await Future.wait(items.map((item) async {
-      if (item.image != null)
-        await DatabaseHelper.instance.uploadItemImage(item.image!, item.id);
+      if (item.image != null) {
+        final attachment = await uploadItemImage(item.image!, item.id);
+        item.imagePath = attachment.filename;
+      }
     }));
 
     final sql = [
@@ -317,10 +319,7 @@ class DatabaseHelper {
 
     final futures = items.map<Future<void>>((item) async {
       item.balance = await getUserBalance(itemId: item.id, db: db);
-      final imagePath = await getItemImagePath(db, item.id);
-      if (imagePath != null) {
-        item.image = Uint8List.fromList(File(imagePath).readAsBytesSync());
-      }
+      item.image = await _loadItemImage(db, item.id);
     });
 
     await Future.wait(futures);
@@ -333,10 +332,7 @@ class DatabaseHelper {
 
     final row = await db.get('SELECT * FROM items WHERE id = ?', [id]);
     Item item = Item.fromMap(row);
-    final imagePath = await getItemImagePath(db, item.id);
-    if (imagePath != null) {
-      item.image = Uint8List.fromList(File(imagePath).readAsBytesSync());
-    }
+    item.image = await _loadItemImage(db, item.id);
 
     List<Operation> operations = await getOperations(id: id, db: db);
 
@@ -500,6 +496,11 @@ class DatabaseHelper {
       {bool updateImage = false, dynamic db}) async {
     db ??= await instance.database;
 
+    if (kIsWeb && updateImage && item.image != null) {
+      final attachment = await uploadItemImage(item.image!, item.id);
+      item.imagePath = attachment.filename;
+    }
+
     await db.execute(
         'UPDATE items SET name = ?, image = ?, timestamp = ? WHERE id = ?',
         item.toMap().values.toList());
@@ -509,7 +510,7 @@ class DatabaseHelper {
     await Future.wait(item.history
         .map((transaction) => updateTransaction(transaction, db: db)));
 
-    if (updateImage && item.image != null) {
+    if (!kIsWeb && updateImage && item.image != null) {
       await uploadItemImage(item.image!, item.id);
     }
   }
@@ -780,7 +781,7 @@ class DatabaseHelper {
       'SELECT image FROM items WHERE id = ?', [item.id],
     );
     if (storedItem?['image'] != null) {
-      await deleteItemImage(item.id);
+      await deleteItemImage(item.id, db: db);
     }
 
     await db.execute('DELETE FROM items WHERE id = ?', [item.id]);
@@ -889,11 +890,15 @@ class DatabaseHelper {
     Uint8List image,
     String id,
   ) async {
-    final imageBytes = await image;
+    if (kIsWeb) {
+      final attachment = Attachment(id: id, filename: '$id.jpg');
+      await SupabaseStorageAdapter().uploadFile(Stream.value(image), attachment);
+      return attachment;
+    }
 
     final attachment = await attachmentQueue.saveFile(
       id: id,
-      data: Stream.value(imageBytes),
+      data: Stream.value(image),
       mediaType: 'image/jpeg',
       fileExtension: 'jpg',
 
@@ -923,6 +928,8 @@ class DatabaseHelper {
     }
 
     final imageName = item['image'] as String;
+    if (kIsWeb) return imageName;
+
     final attachmentPath = await _getAttachmentFilePath(imageName);
     if (await File(attachmentPath).exists()) {
       return attachmentPath;
@@ -931,14 +938,46 @@ class DatabaseHelper {
     return null;
   }
 
+  Future<Uint8List?> _loadItemImage(PowerSyncDatabase db, String id) async {
+    final imagePath = await getItemImagePath(db, id);
+    if (imagePath == null) return null;
+    if (!kIsWeb) return File(imagePath).readAsBytes();
+
+    try {
+      final stream = await SupabaseStorageAdapter().downloadFile(
+        Attachment(id: id, filename: imagePath),
+      );
+      final bytes = BytesBuilder(copy: false);
+      await for (final chunk in stream) {
+        bytes.add(chunk);
+      }
+      return bytes.takeBytes();
+    } on Exception catch (error) {
+      logger.warning('Failed to load image for item $id', error);
+      return null;
+    }
+  }
+
   Future<String> _getAttachmentFilePath(String filename) async {
     final appDocDir = await getApplicationDocumentsDirectory();
     return '${appDocDir.path}/attachments/$filename';
   }
 
   Future<void> deleteItemImage(
-    String id,
-  ) async {
+    String id, {
+    PowerSyncDatabase? db,
+  }) async {
+    if (kIsWeb) {
+      final database = db ?? await this.database;
+      final imagePath = await getItemImagePath(database, id);
+      if (imagePath == null) return;
+      await SupabaseStorageAdapter().deleteFile(
+        Attachment(id: id, filename: imagePath),
+      );
+      await database.execute('UPDATE items SET image = NULL WHERE id = ?', [id]);
+      return;
+    }
+
     await attachmentQueue.deleteFile(
       attachmentId: id,
 

@@ -115,6 +115,28 @@ class MyApp extends StatelessWidget {
                   ),
             },
             debugShowCheckedModeBanner: false,
+            builder: kIsWeb
+                ? (context, child) {
+                    const maxWidth = 500.0;
+                    final media = MediaQuery.of(context);
+                    if (media.size.width <= maxWidth) return child!;
+                    return ColoredBox(
+                      color: Theme.of(context).colorScheme.surfaceContainer,
+                      child: Center(
+                        child: SizedBox(
+                          width: maxWidth,
+                          height: media.size.height,
+                          child: MediaQuery(
+                            data: media.copyWith(
+                              size: Size(maxWidth, media.size.height),
+                            ),
+                            child: child!,
+                          ),
+                        ),
+                      ),
+                    );
+                  }
+                : null,
           );
         },
       ),

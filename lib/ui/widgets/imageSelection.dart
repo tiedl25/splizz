@@ -1,4 +1,4 @@
-import 'dart:typed_data';
+import 'package:flutter/foundation.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -31,6 +31,7 @@ Future<void> imagePickCropper(imageSource, context, Function(CroppedFile?) onIma
     sourcePath: imageFilePath.path,
     aspectRatio: const CropAspectRatio(ratioX: 2.2, ratioY: 1),
     uiSettings: [
+      if (kIsWeb) WebUiSettings(context: context),
       AndroidUiSettings(
         toolbarTitle: imageCropperTitle,
         toolbarColor: Theme.of(context).colorScheme.surface,
@@ -81,21 +82,44 @@ class ImageSelection extends StatelessWidget {
         child: Padding(
           padding: const EdgeInsets.only(top: 100),
           child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceAround,
-                  children: [
-                      GestureDetector(
-                        onTap: () async => await imagePickCropper(ImageSource.camera, context, onImageSelected, isDarkTheme: isDarkTheme),
-                        child: Icon(Icons.camera_alt,
-                            color: Colors.black54,
-                            size: 50),
-                      ),
-                      GestureDetector(
-                        onTap: () async => await imagePickCropper(ImageSource.gallery, context, onImageSelected, isDarkTheme: isDarkTheme),
-                        child: Icon(Icons.image,
-                            color: Colors.black54,
-                            size: 50),
-                      )
-                    ]),
+            mainAxisAlignment: MainAxisAlignment.spaceAround,
+            children: [
+              Semantics(
+                button: true,
+                label: 'Take a photo',
+                child: GestureDetector(
+                  onTap: () => imagePickCropper(
+                    ImageSource.camera,
+                    context,
+                    onImageSelected,
+                    isDarkTheme: isDarkTheme,
+                  ),
+                  child: const Icon(
+                    Icons.camera_alt,
+                    color: Colors.black54,
+                    size: 50,
+                  ),
+                ),
+              ),
+              Semantics(
+                button: true,
+                label: 'Choose a photo',
+                child: GestureDetector(
+                  onTap: () => imagePickCropper(
+                    ImageSource.gallery,
+                    context,
+                    onImageSelected,
+                    isDarkTheme: isDarkTheme,
+                  ),
+                  child: const Icon(
+                    Icons.image,
+                    color: Colors.black54,
+                    size: 50,
+                  ),
+                ),
+              ),
+            ],
+          ),
         ));
   }
 }

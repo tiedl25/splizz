@@ -1,5 +1,5 @@
 import 'dart:io';
-import 'dart:typed_data';
+import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:powersync/attachments/attachments.dart';
 import 'package:powersync/attachments/io.dart';
@@ -29,7 +29,11 @@ class SupabaseStorageAdapter implements RemoteStorage {
       .from('images') // Replace with your storage bucket name
       .uploadBinary(attachment.id + ".jpg", 
         Uint8List.fromList(bytes),
-        fileOptions: FileOptions(contentType: 'image/jpeg', upsert: true)
+        fileOptions: FileOptions(
+          contentType: 'image/jpeg',
+          upsert: true,
+          cacheControl: kIsWeb ? '0' : '3600',
+        ),
       );
   }
   
@@ -41,7 +45,13 @@ class SupabaseStorageAdapter implements RemoteStorage {
 
     Uint8List image = await Supabase.instance.client.storage
       .from('images') // Replace with your storage bucket name
-      .download(attachment.id + ".jpg");
+      .download(
+        '${attachment.id}.jpg',
+        // Replacements reuse the object path, so bypass cached browser copies.
+        cacheNonce: kIsWeb
+            ? DateTime.now().microsecondsSinceEpoch.toString()
+            : null,
+      );
     return Stream.value(image);
   }
   
