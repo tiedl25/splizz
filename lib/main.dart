@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -26,26 +27,32 @@ Future<void> main() async {
     systemNavigationBarColor: Colors.transparent,
   ));
 
-  //await Repository.configure(databaseFactory);
-  //await Repository().initialize();
-  //await dotenv.load(fileName: 'keys.env');
-
-  await dotenv.load(fileName: 'keys.env');
+  if (kIsWeb) {
+    AppConfig.checkWebConfig();
+  } else {
+    await dotenv.load(fileName: 'keys.env');
+  }
 
   await Supabase.initialize(
-    url: AppConfig.isDebug ? dotenv.get('DEBUG_SUPABASE_URL') : dotenv.get('SUPABASE_URL'),
-    publishableKey: AppConfig.isDebug ? dotenv.get('DEBUG_SUPABASE_ANON_KEY') : dotenv.get('SUPABASE_ANON_KEY'),
+    url: kIsWeb
+        ? AppConfig.webSupabaseUrl
+        : dotenv.get(AppConfig.isDebug ? 'DEBUG_SUPABASE_URL' : 'SUPABASE_URL'),
+    publishableKey: kIsWeb
+        ? AppConfig.webSupabaseKey
+        : dotenv.get(
+            AppConfig.isDebug ? 'DEBUG_SUPABASE_ANON_KEY' : 'SUPABASE_ANON_KEY',
+          ),
   );
 
   final SharedPreferences sharedPreferences =
       await SharedPreferences.getInstance();
 
   // Ensure offline setting exists
-  if (sharedPreferences.getBool('offline') == null) {
+  if (kIsWeb || sharedPreferences.getBool('offline') == null) {
     await sharedPreferences.setBool('offline', false);
   }
 
-  if (!AppConfig.isDebug) {
+  if (!kIsWeb && !AppConfig.isDebug) {
     await checkAppUpdate();
   }
 

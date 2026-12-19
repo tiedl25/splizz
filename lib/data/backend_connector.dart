@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:powersync/powersync.dart';
 import 'package:splizz/data/app_config.dart';
@@ -49,10 +50,12 @@ class BackendConnector extends PowerSyncBackendConnector {
         ? null
         : DateTime.fromMillisecondsSinceEpoch(session.expiresAt! * Duration.millisecondsPerSecond);
 
-    await dotenv.load(fileName: 'keys.env');
+    if (!kIsWeb) await dotenv.load(fileName: 'keys.env');
 
     return PowerSyncCredentials(
-      endpoint: AppConfig.isDebug ? dotenv.get('POWERSYNC_DEBUG_URL') : dotenv.get('POWERSYNC_URL'),
+      endpoint: kIsWeb
+          ? AppConfig.webPowerSyncUrl
+          : dotenv.get(AppConfig.isDebug ? 'POWERSYNC_DEBUG_URL' : 'POWERSYNC_URL'),
       token: token,
       userId: userId,
       expiresAt: expiresAt,

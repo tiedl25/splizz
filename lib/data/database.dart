@@ -41,9 +41,7 @@ class DatabaseHelper {
   late AttachmentQueue attachmentQueue;
   
   Future<String> getDatabasePath() async {
-    if (kIsWeb) {
-      return _databaseName;
-    }
+    if (kIsWeb) return _databaseName;
     final dir = await getApplicationSupportDirectory();
     return path.join(dir.path, _databaseName);
   }
@@ -79,11 +77,11 @@ class DatabaseHelper {
         [account.id],
       );
     }
-    await initializeAttachmentQueue(db);
+    if (!kIsWeb) await initializeAttachmentQueue(db);
 
     if (account != null) {
       await connectToDatabase(db);
-      await attachmentQueue.startSync();
+      if (!kIsWeb) await attachmentQueue.startSync();
     }
 
     return db;
@@ -98,7 +96,7 @@ class DatabaseHelper {
     final resuming = await _syncAccountId(db) == account.id;
 
     // Preserve the offline ledger until the synced copy is queued successfully.
-    await attachmentQueue.stopSyncing();
+    if (!kIsWeb) await attachmentQueue.stopSyncing();
     if (resuming) {
       await db.disconnect();
     } else {
@@ -127,7 +125,7 @@ class DatabaseHelper {
         accountEmail: account.email,
       );
     } catch (_) {
-      await attachmentQueue.stopSyncing();
+      if (!kIsWeb) await attachmentQueue.stopSyncing();
       if (resuming) {
         await db.disconnect();
       } else {
@@ -141,6 +139,7 @@ class DatabaseHelper {
   Future<void> _syncAfterLogin(PowerSyncDatabase db) async {
     await connectToDatabase(db);
     await db.waitForFirstSync();
+    if (kIsWeb) return;
     await attachmentQueue.startSync();
     try {
       await waitForAttachmentSync(db, timeout: const Duration(seconds: 10));
@@ -154,6 +153,7 @@ class DatabaseHelper {
     Duration pollInterval = const Duration(milliseconds: 250),
     Duration? timeout,
   }) async {
+    if (kIsWeb) return;
     final elapsed = Stopwatch()..start();
     while (true) {
       final rows = await db.getAll(
@@ -256,7 +256,7 @@ class DatabaseHelper {
 
     // 1. Stop syncing attachments first
     try {
-      await attachmentQueue.stopSyncing();
+      if (!kIsWeb) await attachmentQueue.stopSyncing();
     } catch (error) {
       logger.warning('Failed to stop attachment syncing during logout.', error);
     }
@@ -275,7 +275,7 @@ class DatabaseHelper {
 
     // 3. Delete locally stored images/attachments
     try {
-      await _clearLocalImages();
+      if (!kIsWeb) await _clearLocalImages();
     } catch (error) {
       logger.warning('Failed to delete local images during logout.', error);
     } finally {
@@ -284,10 +284,9 @@ class DatabaseHelper {
       await Supabase.instance.client.auth.signOut();
     }
 
-
-    final docDir = await getApplicationDocumentsDirectory();
-    final imagesDir = Directory('${docDir.path}/attachments');
-    if (!await imagesDir.exists()) {
+    if (!kIsWeb) {
+      final docDir = await getApplicationDocumentsDirectory();
+      final imagesDir = Directory('${docDir.path}/attachments');
       await imagesDir.create(recursive: true);
     }
 

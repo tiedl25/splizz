@@ -122,7 +122,8 @@ flutter:
     - images/image_7.jpg
     - images/image_8.jpg
     - images/image_9.jpg
-    - keys.env
+    - path: keys.env
+      platforms: [android, ios, linux, macos, windows]
 
   # An image asset can refer to one or more resolution-specific "variants", see
   # https://flutter.dev/assets-and-images/#resolution-aware
