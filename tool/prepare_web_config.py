@@ -1,9 +1,15 @@
-"""Generate Flutter web defines from the public staging settings."""
+"""Generate Flutter web defines from public application settings."""
+import argparse
 import base64
 import binascii
 import json
 from pathlib import Path
 
+PRODUCTION_SETTINGS = (
+    "SUPABASE_URL",
+    "SUPABASE_ANON_KEY",
+    "POWERSYNC_URL",
+)
 STAGING_SETTINGS = {
     "SUPABASE_URL": "DEBUG_SUPABASE_URL",
     "SUPABASE_ANON_KEY": "DEBUG_SUPABASE_ANON_KEY",
@@ -30,25 +36,33 @@ def is_public_key(key):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("environment", choices=("production", "staging"))
+    environment = parser.parse_args().environment
+    settings = (
+        STAGING_SETTINGS if environment == "staging"
+        else {name: name for name in PRODUCTION_SETTINGS}
+    )
     source = Path("keys.env")
     if not source.is_file():
-        raise SystemExit("Create keys.env with the staging Supabase and PowerSync settings.")
+        raise SystemExit("Create keys.env with the Supabase and PowerSync settings.")
 
-    staging = {}
+    values = {}
     for line in source.read_text(encoding="utf-8").splitlines():
         name, _, value = line.partition("=")
         name = name.strip()
-        if name in STAGING_SETTINGS.values():
-            staging[name] = dotenv_value(value)
+        if name in settings.values():
+            values[name] = dotenv_value(value)
 
-    missing = [name for name in STAGING_SETTINGS.values() if not staging.get(name)]
+    missing = [name for name in settings.values() if not values.get(name)]
     if missing:
         raise SystemExit("Set these staging values in keys.env: " + ", ".join(missing))
-    if not is_public_key(staging["DEBUG_SUPABASE_ANON_KEY"]):
-        raise SystemExit("DEBUG_SUPABASE_ANON_KEY must be a publishable or legacy anon key.")
+    key_name = settings["SUPABASE_ANON_KEY"]
+    if not is_public_key(values[key_name]):
+        raise SystemExit(f"{key_name} must be a publishable or legacy anon key.")
 
-    config = {name: staging[source_name] for name, source_name in STAGING_SETTINGS.items()}
-    output = Path(".dart_tool/splizz-web-staging.json")
+    config = {name: values[source_name] for name, source_name in settings.items()}
+    output = Path(f".dart_tool/splizz-web-{environment}.json")
     output.parent.mkdir(exist_ok=True)
     output.write_text(json.dumps(config) + "\n", encoding="utf-8")
 

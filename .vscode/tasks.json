@@ -5,7 +5,7 @@
             "label": "Prepare Splizz web staging config",
             "type": "process",
             "command": "python3",
-            "args": ["tool/prepare_web_staging.py"],
+            "args": ["tool/prepare_web_config.py", "staging"],
             "options": {
                 "cwd": "${workspaceFolder}"
             },

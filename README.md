@@ -150,9 +150,7 @@ Use the staging project's publishable or legacy anon key.
 To build and serve the same preview from a terminal:
 
 ```bash
-flutter pub get
-python3 tool/prepare_web_staging.py
-flutter build web --dart-define-from-file=.dart_tool/splizz-web-staging.json
+bash tool/build_web.sh --staging
 python3 -m http.server 8080 --bind 127.0.0.1 --directory build/web
 ```
 
@@ -165,6 +163,9 @@ run `dart run powersync:setup_web` to refresh the worker and SQLite WebAssembly
 assets in `web/`.
 
 ## Release
+
+Run `bash tool/build_web.sh` to build against the production values
+`SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `POWERSYNC_URL` in `keys.env`.
 
 An beta build is available on [Google Play](https://play.google.com/store/apps/details?id=de.tmc.splizz).
 
