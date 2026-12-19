@@ -10,6 +10,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'package:splizz/bloc/settingsview_bloc.dart';
 import 'package:splizz/ui/widgets/customDialog.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 class SettingsView extends StatelessWidget {
@@ -35,90 +36,72 @@ class SettingsView extends StatelessWidget {
     );
   }
 
+  static final _privacyPolicyUrl = Uri.https('tmc.tiedl.rocks', '/splizz/dsgvo');
+  static final _coffeeUrl = Uri.https('buymeacoffee.com', '/tiedl');
+  static final _paypalUrl = Uri.https('paypal.me', '/tiedl25');
+
   Future<void> showPrivacyPolicyWebView(BuildContext context) async {
     final cubit = context.read<SettingsViewCubit>();
-
-    await Navigator.push(
-      context,
-      MaterialPageRoute<void>(
-        builder: (BuildContext context) {
-          return Scaffold(
-            backgroundColor: Theme.of(context).colorScheme.surface,
-            appBar: AppBar(
-              title: Text(privacyPolicy),
-            ),
-            body: WebViewWidget(
-                gestureRecognizers: Set()
-                  ..add(Factory<VerticalDragGestureRecognizer>(
-                  () => VerticalDragGestureRecognizer())),
-                controller: WebViewController()
-                  ..loadRequest(Uri.parse("https://tmc.tiedl.rocks/splizz/dsgvo"))
-                  ..setJavaScriptMode(JavaScriptMode.unrestricted),
-              ),
-          );
-        },
-      ),
-    );
-
+    await _openPage(context, privacyPolicy, _privacyPolicyUrl);
     cubit.closePrivacyPolicy();
   }
 
-  Future<void> showBuyMeACoffee(BuildContext context) async {
-    await Navigator.push(
-      context,
-      MaterialPageRoute<void>(
-        builder: (BuildContext context) {
-          return Scaffold(
-            backgroundColor: Theme.of(context).colorScheme.surface,
-            appBar: AppBar(
-              title: Text(buyMeACoffee),
-            ),
-            body: WebViewWidget(
-                gestureRecognizers: Set()
-                  ..add(Factory<VerticalDragGestureRecognizer>(
-                  () => VerticalDragGestureRecognizer())),
-                controller: WebViewController()
-                  ..loadRequest(Uri.parse("https://buymeacoffee.com/tiedl"))
-                  ..setJavaScriptMode(JavaScriptMode.unrestricted),
-              ),
-          );
-        },
-      ),
-    );
-  }
+  Future<void> showBuyMeACoffee(BuildContext context) =>
+      _openPage(context, buyMeACoffee, _coffeeUrl);
 
-  Future<void> showPaypal(BuildContext context) async {
+  Future<void> showPaypal(BuildContext context) =>
+      _openPage(context, paypal, _paypalUrl);
+
+  Future<void> _openPage(BuildContext context, String title, Uri url) async {
+    if (kIsWeb) {
+      final opened = await launchUrl(url, webOnlyWindowName: '_blank');
+      if (!opened && context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not open $title')),
+        );
+      }
+      return;
+    }
+
     await Navigator.push(
       context,
       MaterialPageRoute<void>(
-        builder: (BuildContext context) {
-          return Scaffold(
-            backgroundColor: Theme.of(context).colorScheme.surface,
-            appBar: AppBar(
-              title: Text(paypal),
-            ),
-            body: WebViewWidget(
-                gestureRecognizers: Set()
-                  ..add(Factory<VerticalDragGestureRecognizer>(
-                  () => VerticalDragGestureRecognizer())),
-                controller: WebViewController()
-                  ..loadRequest(Uri.parse("https://paypal.me/tiedl25"))
-                  ..setJavaScriptMode(JavaScriptMode.unrestricted),
+        builder: (context) => Scaffold(
+          backgroundColor: Theme.of(context).colorScheme.surface,
+          appBar: AppBar(title: Text(title)),
+          body: WebViewWidget(
+            gestureRecognizers: {
+              Factory<VerticalDragGestureRecognizer>(
+                () => VerticalDragGestureRecognizer(),
               ),
-          );
-        },
+            },
+            controller: WebViewController()
+              ..loadRequest(url)
+              ..setJavaScriptMode(JavaScriptMode.unrestricted),
+          ),
+        ),
       ),
     );
   }
 
   Widget _settingsSection(BuildContext context, {required Widget child}) {
+    const padding = 5.0;
+    const radius = 20.0;
     return Padding(
       padding: const EdgeInsets.all(10),
       child: Material(
         color: Theme.of(context).colorScheme.surfaceContainer,
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(radius),
         clipBehavior: Clip.antiAlias,
-        child: Padding(padding: const EdgeInsets.all(5), child: child),
+        child: Padding(
+          padding: const EdgeInsets.all(padding),
+          child: ListTileTheme.merge(
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(radius - padding),
+            ),
+            child: child,
+          ),
+        ),
       ),
     );
   }
@@ -174,7 +157,9 @@ class SettingsView extends StatelessWidget {
           ListTile(
             title: Text(privacyPolicy),
             trailing: Icon(Icons.open_in_browser),
-            onTap: () => cubit.showPrivacyPolicy(),
+            onTap: kIsWeb
+                ? () => _openPage(context, privacyPolicy, _privacyPolicyUrl)
+                : cubit.showPrivacyPolicy,
           ),
         ],
       ),
