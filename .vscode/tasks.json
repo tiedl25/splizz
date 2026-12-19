@@ -1,0 +1,15 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "Prepare Splizz web staging config",
+            "type": "process",
+            "command": "python3",
+            "args": ["tool/prepare_web_staging.py"],
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "problemMatcher": []
+        }
+    ]
+}

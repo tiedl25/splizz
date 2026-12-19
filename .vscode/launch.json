@@ -10,6 +10,17 @@
             "type": "dart"
         },
         {
+            "name": "Splizz Web (staging)",
+            "request": "launch",
+            "type": "dart",
+            "program": "lib/main.dart",
+            "deviceId": "chrome",
+            "preLaunchTask": "Prepare Splizz web staging config",
+            "toolArgs": [
+                "--dart-define-from-file=.dart_tool/splizz-web-staging.json"
+            ]
+        },
+        {
             "name": "splizz (profile mode)",
             "request": "launch",
             "type": "dart",

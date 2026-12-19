@@ -130,7 +130,6 @@ The app is built offline first. Data is stored locally so it remains usable with
 - Keep a consistent experience across mobile platforms
 
 ## WiP
-- Add web support
 - Take pictures of receipts to add them as transaction
 
 ## Getting Started
@@ -139,6 +138,31 @@ The app is built offline first. Data is stored locally so it remains usable with
 2. Provide the required Supabase and PowerSync values in `keys.env`.
 3. Run `flutter pub get`.
 4. Start the app with `flutter run`.
+
+## Web staging preview
+
+In VS Code, select **Splizz Web (staging)** in Run and Debug and press F5.
+The launch task uses Python 3 to read `DEBUG_SUPABASE_URL`,
+`DEBUG_SUPABASE_ANON_KEY`, and `POWERSYNC_DEBUG_URL` from `keys.env` and
+writes only those public staging settings to an ignored Dart defines file.
+Use the staging project's publishable or legacy anon key.
+
+To build and serve the same preview from a terminal:
+
+```bash
+flutter pub get
+python3 tool/prepare_web_staging.py
+flutter build web --dart-define-from-file=.dart_tool/splizz-web-staging.json
+python3 -m http.server 8080 --bind 127.0.0.1 --directory build/web
+```
+
+Open `http://localhost:8080`. Use a staging account. For email confirmation links,
+allow the preview origin in the staging Supabase Auth redirect settings. The
+preview requires an account and uses browser storage for its local sync database.
+
+The web build excludes `keys.env`. When updating the pinned PowerSync version,
+run `dart run powersync:setup_web` to refresh the worker and SQLite WebAssembly
+assets in `web/`.
 
 ## Release
 
