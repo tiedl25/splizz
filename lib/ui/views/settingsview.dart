@@ -57,7 +57,7 @@ class SettingsView extends StatelessWidget {
       final opened = await launchUrl(url, webOnlyWindowName: '_blank');
       if (!opened && context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not open $title')),
+          SnackBar(content: Text(couldNotOpenPage(title))),
         );
       }
       return;
@@ -171,7 +171,26 @@ class SettingsView extends StatelessWidget {
 
     return _settingsSection(
       context,
-      child: Supabase.instance.client.auth.currentSession != null
+      child: Supabase.instance.client.auth.currentUser?.isAnonymous == true
+        ? Column(
+            children: [
+              ListTile(
+                title: const Text(createAccount),
+                onTap: () => Navigator.pushNamed(context, '/upgrade'),
+              ),
+              const Divider(
+                thickness: 0.2,
+                indent: 15,
+                endIndent: 15,
+              ),
+              ListTile(
+                title: Text(logout),
+                trailing: Icon(Icons.logout),
+                onTap: cubit.showLogoutDialog,
+              ),
+            ],
+          )
+        : Supabase.instance.client.auth.currentSession != null
         ? ListTile(
             title: Text(logout),
             trailing: Icon(Icons.logout),

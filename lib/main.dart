@@ -128,6 +128,17 @@ class MyApp extends StatelessWidget {
                     : _invitationScreen(invitation, themeMode);
               },
               '/auth': (context) => AuthView(prefs: sharedPreferences),
+              '/upgrade': (context) => AuthView(
+                prefs: sharedPreferences,
+                initiallySigningIn: false,
+                redirectTo: Uri.base
+                    .replace(queryParameters: const {})
+                    .removeFragment()
+                    .toString(),
+                onAuthenticated: () async {
+                  if (context.mounted) Navigator.of(context).pop();
+                },
+              ),
               '/home': (context) => BlocProvider(
                 create: (_) => MasterViewCubit(sharedPreferences),
                 child: MasterView(themeMode: themeMode),
