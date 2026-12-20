@@ -50,7 +50,7 @@ class MasterViewCubit extends Cubit<MasterViewState> {
   Future<void> _watchJoinedGroups() async {
     final db = await DatabaseHelper.instance.database;
     if (isClosed || _joinedGroups != null) return;
-    _joinedGroups = db.watch('SELECT id FROM items').asyncMap((rows) async {
+    _joinedGroups = DatabaseHelper.instance.watchGroupIds(db).asyncMap((rows) async {
       final previous = state;
       if (previous is! MasterViewLoaded) return;
       final syncedIds = rows.map((row) => row['id']).toSet();

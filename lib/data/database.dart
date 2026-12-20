@@ -31,8 +31,41 @@ class DatabaseHelper {
   static final int _databaseVersion = 1;
 
   static PowerSyncDatabase? _database;
-  Future<PowerSyncDatabase> get database async =>
-      _database ??= await _initDatabase();
+  Future<PowerSyncDatabase>? _openingDatabase;
+  String? _webDatabaseAccountId;
+
+  Future<PowerSyncDatabase> get database async {
+    final accountId = kIsWeb ? currentUser?.id : null;
+    final current = _database;
+    if (current != null && (!kIsWeb || _webDatabaseAccountId == accountId)) {
+      return current;
+    }
+
+    final opening = _openingDatabase ??= _openForAccount(accountId);
+    try {
+      final db = await opening;
+      if (kIsWeb && currentUser?.id != _webDatabaseAccountId) {
+        throw StateError('The signed-in account changed while opening Splizz');
+      }
+      return db;
+    } finally {
+      if (identical(_openingDatabase, opening)) _openingDatabase = null;
+    }
+  }
+
+  Future<PowerSyncDatabase> _openForAccount(String? accountId) async {
+    final previous = _database;
+    _database = null;
+    if (previous != null) await previous.close();
+
+    final db = await _initDatabase();
+    if (kIsWeb && currentUser?.id != accountId) {
+      await db.close();
+      throw StateError('The signed-in account changed while opening Splizz');
+    }
+    _webDatabaseAccountId = accountId;
+    return _database = db;
+  }
 
   bool _logoutInProgress = false;
   bool get logoutInProgress => _logoutInProgress;
@@ -61,8 +94,10 @@ class DatabaseHelper {
   }
 
   Future<PowerSyncDatabase> _initDatabase({bool connect = true}) async {
-    final path = await getDatabasePath();
     final account = connect ? currentUser : null;
+    final path = kIsWeb && account?.isAnonymous == true
+        ? 'guest-${account!.id}.db'
+        : await getDatabasePath();
 
     final db =
         PowerSyncDatabase(schema: account != null ? schema : localSchema, path: path);
@@ -93,6 +128,7 @@ class DatabaseHelper {
     final account = currentUser;
     if (account == null) throw StateError('Sign in before importing offline data');
     final db = _database ??= await _initDatabase(connect: false);
+    if (kIsWeb) _webDatabaseAccountId = account.id;
     final resuming = await _syncAccountId(db) == account.id;
 
     // Preserve the offline ledger until the synced copy is queued successfully.
@@ -292,9 +328,13 @@ class DatabaseHelper {
       await imagesDir.create(recursive: true);
     }
 
+    if (kIsWeb) {
+      _database = null;
+      _webDatabaseAccountId = null;
+    }
     await db.close();
 
-    _database = await _initDatabase();
+    if (!kIsWeb) _database = await _initDatabase();
   }
 
   /// Helper method to delete the local images directory
@@ -311,10 +351,31 @@ class DatabaseHelper {
     }
   }
 
+  static const _guestMembership = 'EXISTS (SELECT 1 FROM shared WHERE shared.item_id = items.id AND shared.user_id = ?)';
+
+  String? get _webGuestId {
+    if (!kIsWeb) return null;
+    final user = currentUser;
+    return user?.isAnonymous == true ? user?.id : null;
+  }
+
+  Stream<List<Map<String, dynamic>>> watchGroupIds(PowerSyncDatabase db) {
+    final guestId = _webGuestId;
+    return guestId == null
+        ? db.watch('SELECT id FROM items')
+        : db.watch(
+            'SELECT id FROM items WHERE $_guestMembership',
+            parameters: [guestId],
+          );
+  }
+
   Future<List<Item>> getItems({dynamic db}) async {
     db = db ?? await instance.database;
 
-    final List<Map<String, dynamic>> rows = await db.getAll('SELECT * FROM items');
+    final guestId = _webGuestId;
+    final List<Map<String, dynamic>> rows = await (guestId == null
+        ? db.getAll('SELECT * FROM items')
+        : db.getAll('SELECT * FROM items WHERE $_guestMembership', [guestId]));
     final List<Item> items = rows.isNotEmpty ? rows.map(Item.fromMap).toList() : <Item>[];
 
     final futures = items.map<Future<void>>((item) async {
@@ -330,7 +391,13 @@ class DatabaseHelper {
   Future<Item> getItem(String id, {dynamic db}) async {
     db = db ?? await instance.database;
 
-    final row = await db.get('SELECT * FROM items WHERE id = ?', [id]);
+    final guestId = _webGuestId;
+    final row = await (guestId == null
+        ? db.get('SELECT * FROM items WHERE id = ?', [id])
+        : db.get(
+            'SELECT * FROM items WHERE id = ? AND $_guestMembership',
+            [id, guestId],
+          ));
     Item item = Item.fromMap(row);
     item.image = await _loadItemImage(db, item.id);
 
