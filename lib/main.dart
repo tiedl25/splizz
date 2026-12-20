@@ -6,6 +6,7 @@ import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:in_app_update/in_app_update.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:splizz/bloc/main_bloc.dart';
+import 'package:splizz/bloc/android_invitation_bloc.dart';
 import 'package:splizz/data/app_config.dart';
 import 'package:splizz/resources/strings.dart';
 import 'package:splizz/resources/invitation_link.dart';
@@ -103,76 +104,99 @@ class MyApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MultiBlocProvider(
       providers: [
+        BlocProvider<AndroidInvitationCubit>(
+          create: (_) => AndroidInvitationCubit(),
+        ),
         // Provide the ThemeCubit used for updating the app theme.
         BlocProvider<ThemeCubit>(create: (_) => ThemeCubit(sharedPreferences)),
       ],
-      child: BlocBuilder<ThemeCubit, ThemeMode>(
-        builder: (context, themeMode) {
-          return MaterialApp(
-            title: appTitle,
-            theme: lightTheme,
-            darkTheme: darkTheme,
-            themeMode: themeMode,
-            initialRoute: '/',
-            routes: {
-              '/': (context) {
-                final splash = SplashView(
-                  prefs: sharedPreferences,
-                  themeMode: themeMode,
-                );
-                final invitation = kIsWeb
-                    ? parseInvitationLink(Uri.base)
-                    : null;
-                return invitation == null
-                    ? splash
-                    : _invitationScreen(invitation, themeMode);
-              },
-              '/auth': (context) => AuthView(prefs: sharedPreferences),
-              '/upgrade': (context) => AuthView(
-                prefs: sharedPreferences,
-                initiallySigningIn: false,
-                redirectTo: Uri.base
-                    .replace(queryParameters: const {})
-                    .removeFragment()
-                    .toString(),
-                onAuthenticated: () async {
-                  if (context.mounted) Navigator.of(context).pop();
+      child: BlocListener<AndroidInvitationCubit, SplizzInvitation?>(
+        listenWhen: (_, invitation) => invitation != null,
+        listener: (context, invitation) async {
+          final cubit = context.read<AndroidInvitationCubit>();
+          try {
+            await cubit.navigatorKey.currentState?.pushNamed<void>(
+              '/invitation',
+              arguments: invitation,
+            );
+          } finally {
+            cubit.finishInvitation(invitation!);
+          }
+        },
+        child: BlocBuilder<ThemeCubit, ThemeMode>(
+          builder: (context, themeMode) {
+            return MaterialApp(
+              navigatorKey: context.read<AndroidInvitationCubit>().navigatorKey,
+              title: appTitle,
+              theme: lightTheme,
+              darkTheme: darkTheme,
+              themeMode: themeMode,
+              initialRoute: '/',
+              routes: {
+                '/': (context) {
+                  final splash = SplashView(
+                    prefs: sharedPreferences,
+                    themeMode: themeMode,
+                  );
+                  final invitation = kIsWeb
+                      ? parseInvitationLink(Uri.base)
+                      : null;
+                  return invitation == null
+                      ? splash
+                      : _invitationScreen(invitation, themeMode);
                 },
-              ),
-              '/home': (context) => BlocProvider(
-                create: (_) => MasterViewCubit(sharedPreferences),
-                child: MasterView(themeMode: themeMode),
-              ),
-              '/settings': (context) => BlocProvider(
-                create: (_) => SettingsViewCubit(context.read<ThemeCubit>()),
-                child: SettingsView(),
-              ),
-            },
-            debugShowCheckedModeBanner: false,
-            builder: kIsWeb
-                ? (context, child) {
-                    const maxWidth = 500.0;
-                    final media = MediaQuery.of(context);
-                    if (media.size.width <= maxWidth) return child!;
-                    return ColoredBox(
-                      color: Theme.of(context).colorScheme.surfaceContainer,
-                      child: Center(
-                        child: SizedBox(
-                          width: maxWidth,
-                          height: media.size.height,
-                          child: MediaQuery(
-                            data: media.copyWith(
-                              size: Size(maxWidth, media.size.height),
+                '/invitation': (context) => _invitationScreen(
+                  ModalRoute.of(context)!.settings.arguments
+                      as SplizzInvitation,
+                  themeMode,
+                ),
+                '/auth': (context) => AuthView(prefs: sharedPreferences),
+                '/upgrade': (context) => AuthView(
+                  prefs: sharedPreferences,
+                  initiallySigningIn: false,
+                  redirectTo: Uri.base
+                      .replace(queryParameters: const {})
+                      .removeFragment()
+                      .toString(),
+                  onAuthenticated: () async {
+                    if (context.mounted) Navigator.of(context).pop();
+                  },
+                ),
+                '/home': (context) => BlocProvider(
+                  create: (_) => MasterViewCubit(sharedPreferences),
+                  child: MasterView(themeMode: themeMode),
+                ),
+                '/settings': (context) => BlocProvider(
+                  create: (_) => SettingsViewCubit(context.read<ThemeCubit>()),
+                  child: SettingsView(),
+                ),
+              },
+              debugShowCheckedModeBanner: false,
+              builder: kIsWeb
+                  ? (context, child) {
+                      const maxWidth = 500.0;
+                      final media = MediaQuery.of(context);
+                      if (media.size.width <= maxWidth) return child!;
+                      return ColoredBox(
+                        color: Theme.of(context).colorScheme.surfaceContainer,
+                        child: Center(
+                          child: SizedBox(
+                            width: maxWidth,
+                            height: media.size.height,
+                            child: MediaQuery(
+                              data: media.copyWith(
+                                size: Size(maxWidth, media.size.height),
+                              ),
+                              child: child!,
                             ),
-                            child: child!,
                           ),
                         ),
-                      ),
-                    );
-                  }
-                : null,
-          );
-        },
+                      );
+                    }
+                  : null,
+            );
+          },
+        ),
       ),
     );
   }

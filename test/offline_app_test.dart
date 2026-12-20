@@ -2503,6 +2503,26 @@ void main() {
     },
   );
 
+  testWidgets('Android guest invitation offers sign-in without guest access', (
+    tester,
+  ) async {
+    await prefs.setBool('offline', false);
+    const channel = MethodChannel('com.llfbandit.app_links/messages');
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      channel,
+      (call) async => call.method == 'getInitialLink'
+          ? 'https://splizz.tiedl.rocks/?invite=12345678-1234-1234-1234-123456789abc&guest=1'
+          : null,
+    );
+    await tester.pumpWidget(MyApp(sharedPreferences: prefs));
+    await waitForWidget(tester, find.text('Join a Splizz group'));
+    expect(find.byType(TextFormField).hitTestable(), findsNWidgets(2));
+    expect(find.text('Join as guest'), findsNothing);
+    expect(find.text(continueWithoutAccount), findsNothing);
+    expect(prefs.getBool('offline'), isFalse);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('settings sign-in leaves offline mode and opens auth', (
     tester,
   ) async {

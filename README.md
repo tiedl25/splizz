@@ -162,6 +162,30 @@ The web build excludes `keys.env`. When updating the pinned PowerSync version,
 run `dart run powersync:setup_web` to refresh the worker and SQLite WebAssembly
 assets in `web/`.
 
+## Invitations
+
+New invitations can open in the Android app or on the web. Android recipients
+join with a regular account. If signed out, Splizz keeps the invitation open
+through sign-in. Group owners can turn on **Guest link** in the native or web
+Share dialog to offer **Join as guest** on the website.
+Guest links expire after 24 hours. On the web, guests can view and edit
+expenses without an email or password. Use the **Manage guest access** menu to
+disable the link or revoke existing anonymous memberships.
+
+Apply the guest invitation migration and enable anonymous sign-ins in Supabase
+Auth before enabling this flow on a deployment. For native staging builds, set
+`--dart-define=SPLIZZ_GUEST_WEB_URL=https://your-staging-web-host/` so links
+open the web deployment connected to the same backend. Allow the web
+invitation URLs in the Supabase Auth redirect settings so email confirmation
+can return users to their invitation. Guests can create an account from
+Settings to keep their existing membership.
+
+To enable Android link handling in production, serve
+`https://splizz.tiedl.rocks/.well-known/assetlinks.json` with the package
+`de.tmc.splizz` and the SHA-256 fingerprint of the installed release signing
+certificate. Use the Play App Signing certificate for Play installs.
+Until the association is verified, invitation links open in the browser.
+
 ## Release
 
 Run `bash tool/build_web.sh` to build against the production values
