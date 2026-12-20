@@ -1433,7 +1433,10 @@ void main() {
 
       expect(find.text(optionalInvitationEmail), findsOneWidget);
       expect(find.text(reusableInvitationHint), findsOneWidget);
-      await tester.tap(find.byType(Switch));
+      await tester.tap(find.descendant(
+        of: find.widgetWithText(ListTile, fullAccess),
+        matching: find.byType(Switch),
+      ));
       await tester.pumpAndSettle();
       expect((detail.state as DetailViewShareDialog).fullAccess, isTrue);
       await tester.pump(const Duration(seconds: 3));
@@ -1945,6 +1948,47 @@ void main() {
       find.byKey(const ValueKey('visual screen')),
       matchesGoldenFile('goldens/share-dialog-narrow.png'),
     );
+    final guestTile = find.widgetWithText(ListTile, 'Guest link');
+    await tester.tap(find.text('Guest link'));
+    await tester.pumpAndSettle();
+    expect(find.text(optionalInvitationEmail), findsOneWidget);
+    await tester.tap(find.descendant(
+      of: guestTile,
+      matching: find.byType(Switch),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text(optionalInvitationEmail), findsNothing);
+    expect(find.text(fullAccess), findsNothing);
+    await tester.tap(find.byTooltip('Manage guest access'));
+    await tester.pumpAndSettle();
+    final disableGuestLink = find.text('Disable guest link');
+    expect(disableGuestLink, findsOneWidget);
+    expect(
+      find.ancestor(
+        of: disableGuestLink,
+        matching: find.byWidgetPredicate(
+          (widget) => widget is Material &&
+              widget.clipBehavior == Clip.antiAlias &&
+              widget.shape == const RoundedRectangleBorder(
+                borderRadius: BorderRadius.all(Radius.circular(20)),
+              ),
+        ),
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Remove guests'));
+    await tester.pumpAndSettle();
+    final confirmation = find.widgetWithText(CustomDialog, 'Remove guest access?');
+    expect(confirmation, findsOneWidget);
+    final warning = find.text('This also disables the guest link.');
+    expect(warning, findsOneWidget);
+    await tester.tap(find.descendant(
+      of: confirmation,
+      matching: find.text(dialogCancel),
+    ));
+    await tester.pumpAndSettle();
+    expect(confirmation, findsNothing);
+    expect(find.byType(ShareDialog), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
