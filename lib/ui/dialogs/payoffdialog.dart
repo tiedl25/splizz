@@ -235,7 +235,7 @@ class PayoffDialog extends StatelessWidget {
     final overlayEntry = OverlayLoadingScreen();
     Overlay.of(context).insert(overlayEntry);
 
-    final payoffBytes = await controller.capture();
+    final payoffBytes = await controller.capturePng(pixelRatio: 5.0);
     final transactionsBytes = await transactionTable(payoff);
     final excelBytes = await exportTransactionTableToExcelImproved(payoff);
 
