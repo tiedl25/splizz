@@ -262,7 +262,9 @@ class MasterView extends StatelessWidget {
         },
         child: body(context),
       ),
-      floatingActionButton: speedDial(context),
+      floatingActionButton: Supabase.instance.client.auth.currentUser?.isAnonymous == true
+          ? null
+          : speedDial(context),
     );
   }
 }

@@ -1155,7 +1155,7 @@ void main() {
     ('valid', 'alex@example.com', false, false, null),
     ('expired', 'alex@example.com', true, false, notAuthorized),
     ('wrong account', 'someone@example.com', false, false, notAuthorized),
-    ('already accepted', 'alex@example.com', false, true, itemAlreadyAdded),
+    ('already accepted', 'alex@example.com', false, true, null),
   ]) {
     testWidgets('invitation from a link handles the $scenario case', (
       tester,
@@ -1214,6 +1214,7 @@ void main() {
         await tester.pump(const Duration(seconds: 6));
       } else {
         expect(find.text('Invited group'), findsOneWidget);
+        expect(find.text(itemAlreadyAdded), findsNothing);
       }
       final grant = await tester.runAsync(
         () => db.get("SELECT * FROM shared WHERE id = 'invitation'"),
@@ -1466,7 +1467,7 @@ void main() {
       );
       expect(invitation!['full_access'], 1);
       expect(invitation['user_id'], isNull);
-      expect(sharedLinks.single, endsWith('/splizz?id=${invitation['id']}'));
+      expect(sharedLinks.single, endsWith('/?invite=${invitation['id']}'));
       await tester.enterText(emailField, '  ');
       rejectReusableInvite = true;
       await shareLink();
@@ -1474,7 +1475,7 @@ void main() {
       expect(sharedLinks, hasLength(1));
       rejectReusableInvite = false;
       await shareLink();
-      expect(sharedLinks.last, endsWith('/splizz?id=reusable-link-token'));
+      expect(sharedLinks.last, endsWith('/?invite=reusable-link-token'));
       await tester.pump(const Duration(seconds: 4));
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.runAsync(() async {

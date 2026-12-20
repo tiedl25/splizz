@@ -21,7 +21,7 @@ void main() {
       SharedPreferences.setMockInitialValues({});
       final prefs = await SharedPreferences.getInstance();
       expect(await DatabaseHelper.instance.getDatabasePath(), 'powersync.db');
-      expect(AuthView(prefs: prefs).emailAuth.redirectTo, isNull);
+      expect(AuthView(prefs: prefs).authRedirect, isNull);
     });
   }
 

@@ -13,6 +13,7 @@ import 'package:splizz/models/transaction.model.dart';
 import 'package:splizz/models/user.model.dart';
 import 'package:splizz/resources/colormap.dart';
 import 'package:splizz/resources/helper.dart';
+import 'package:splizz/resources/invitation_link.dart';
 import 'package:splizz/resources/strings.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' hide User;
 
@@ -264,7 +265,7 @@ class DetailViewCubit extends Cubit<DetailViewState> {
     else {
       final User permission = result.value!;
       String message = invitedToSplizz;
-      message += 'https://tmc.tiedl.rocks/splizz?id=${permission.id}';
+      message += invitationLink(permission.id).toString();
       emit(DetailViewShareDialogShowLink(item: state.item, message: message));
     }
     

@@ -43,6 +43,26 @@ const String paypal2 = "Let Elon bring me money!";
 const String settingsViewTitle = "Settings";
 const String dialogDismiss = "Dismiss";
 const String invitedToSplizz = "You are invited to a Splizz. Accept by opening this link.\n\n";
+const String joinSplizzGroupTitle = "Join a Splizz group";
+const String invitationAccountRequired = "You are invited to a Splizz. Create an account to join.";
+const String joinAsGuest = "Join as guest";
+const String createAccount = "Create an account";
+const String signInTryAgain = "Could not sign in. Try again.";
+const String guestLinkUnavailable = "This guest link has expired or been disabled.";
+const String joinGroupTryAgain = "Could not join the group. Try again.";
+const String guestLinkLabel = "Guest link";
+const String manageGuestAccess = "Manage guest access";
+const String disableGuestLink = "Disable guest link";
+const String removeGuests = "Remove guests";
+const String removeGuestAccessTitle = "Remove guest access?";
+const String removeGuestAccessWarning = "This also disables the guest link.";
+const String guestLinkDisabled = "Guest link disabled.";
+const String guestsRemoved = "Guests removed.";
+const String updateGuestAccessTryAgain = "Could not update guest access. Try again.";
+const String guestLinkHint =
+    "Anyone with the link can view and edit expenses without an account. "
+    "A new link replaces the previous one and expires after 24 hours.";
+String couldNotOpenPage(String pageTitle) => "Could not open $pageTitle";
 const String optionalInvitationEmail = "Email (optional)";
 const String reusableInvitationHint =
     "Leave email blank to let anyone with the link join with the access selected below. The link expires after 24 hours.";

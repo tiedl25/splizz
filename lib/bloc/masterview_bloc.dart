@@ -34,6 +34,9 @@ class MasterViewCubit extends Cubit<MasterViewState> {
     if (isClosed) return;
     handleIncomingLinks();
     emit(loaded);
+    if (kIsWeb && Supabase.instance.client.auth.currentSession != null) {
+      await _watchJoinedGroups();
+    }
   }
 
   Future<MasterViewLoaded> _readGroups() async {
@@ -108,7 +111,8 @@ class MasterViewCubit extends Cubit<MasterViewState> {
   Future<void> acceptInvitation() async {
     final id = (state as MasterViewInvitationDialog).permissionId;
     final result = await DatabaseHelper.instance.confirmPermission(id);
-    if (!result.isSuccess) {
+    final joined = result.isSuccess || result.message == itemAlreadyAdded;
+    if (!joined) {
       final newState = MasterViewShowSnackBar(
         sharedPreferences: state.sharedPreferences, 
         message: result.message!
@@ -117,7 +121,7 @@ class MasterViewCubit extends Cubit<MasterViewState> {
       emit(newState);
     }
     await fetchData();
-    if (result.isSuccess) await _watchJoinedGroups();
+    if (joined) await _watchJoinedGroups();
   }
 
   void declineInvitation() {

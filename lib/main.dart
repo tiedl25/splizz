@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:splizz/bloc/main_bloc.dart';
 import 'package:splizz/data/app_config.dart';
 import 'package:splizz/resources/strings.dart';
+import 'package:splizz/resources/invitation_link.dart';
 
 import 'package:splizz/bloc/masterview_bloc.dart';
 import 'package:splizz/bloc/settingsview_bloc.dart';
@@ -22,10 +23,12 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-  SystemChrome.setSystemUIOverlayStyle(SystemUiOverlayStyle(
-    statusBarColor: Colors.transparent,
-    systemNavigationBarColor: Colors.transparent,
-  ));
+  SystemChrome.setSystemUIOverlayStyle(
+    SystemUiOverlayStyle(
+      statusBarColor: Colors.transparent,
+      systemNavigationBarColor: Colors.transparent,
+    ),
+  );
 
   if (kIsWeb) {
     AppConfig.checkWebConfig();
@@ -80,20 +83,29 @@ Future<void> checkAppUpdate() async {
 }
 
 class MyApp extends StatelessWidget {
+  const MyApp({super.key, required this.sharedPreferences});
+
   final SharedPreferences sharedPreferences;
 
-  const MyApp({Key? key, required this.sharedPreferences}) : super(key: key);
+  Widget _invitationScreen(SplizzInvitation invitation, ThemeMode themeMode) {
+    return AuthView(
+      invitationId: invitation.id,
+      allowsGuests: invitation.allowsGuests,
+      prefs: sharedPreferences,
+      signedInContent: SplashView(
+        prefs: sharedPreferences,
+        themeMode: themeMode,
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     return MultiBlocProvider(
       providers: [
         // Provide the ThemeCubit used for updating the app theme.
-        BlocProvider<ThemeCubit>(
-          create: (_) => ThemeCubit(sharedPreferences),
-        ),
+        BlocProvider<ThemeCubit>(create: (_) => ThemeCubit(sharedPreferences)),
       ],
-      // BlocBuilder listens to the ThemeCubit and rebuilds MaterialApp when theme changes.
       child: BlocBuilder<ThemeCubit, ThemeMode>(
         builder: (context, themeMode) {
           return MaterialApp(
@@ -103,16 +115,27 @@ class MyApp extends StatelessWidget {
             themeMode: themeMode,
             initialRoute: '/',
             routes: {
-              '/': (context) => SplashView(prefs: sharedPreferences, themeMode: themeMode),
+              '/': (context) {
+                final splash = SplashView(
+                  prefs: sharedPreferences,
+                  themeMode: themeMode,
+                );
+                final invitation = kIsWeb
+                    ? parseInvitationLink(Uri.base)
+                    : null;
+                return invitation == null
+                    ? splash
+                    : _invitationScreen(invitation, themeMode);
+              },
               '/auth': (context) => AuthView(prefs: sharedPreferences),
               '/home': (context) => BlocProvider(
-                    create: (_) => MasterViewCubit(sharedPreferences),
-                    child: MasterView(themeMode: themeMode,),
-                  ),
+                create: (_) => MasterViewCubit(sharedPreferences),
+                child: MasterView(themeMode: themeMode),
+              ),
               '/settings': (context) => BlocProvider(
-                    create: (_) => SettingsViewCubit(context.read<ThemeCubit>()),
-                    child: SettingsView(),
-                  ),
+                create: (_) => SettingsViewCubit(context.read<ThemeCubit>()),
+                child: SettingsView(),
+              ),
             },
             debugShowCheckedModeBanner: false,
             builder: kIsWeb
