@@ -312,6 +312,12 @@ class DetailViewCubit extends Cubit<DetailViewState> {
     emit(newState);
   }
 
+  void closeAddMemberDialog() {
+    final current = state;
+    if (current is! DetailViewAddMemberDialog) return;
+    emit(DetailViewLoaded.from(current));
+  }
+
   showMemberDialog(Member member, {GlobalKey? key}) {
     final newState = DetailViewMemberDialog.fromState(state, member, false, TextEditingController(text: member.name), Color(member.color));
 

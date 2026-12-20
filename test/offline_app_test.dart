@@ -1667,6 +1667,39 @@ void main() {
     },
   );
 
+  testWidgets('dismissing Add Member restores Edit and Share', (tester) async {
+    final detail = await prepareDetail(tester);
+    await tester.runAsync(() async {
+      await startLocalSignedInSession();
+      await detail.fetchData();
+    });
+    await showDetail(tester, detail);
+    final add = find.descendant(
+      of: find.byType(DetailviewMemberBar),
+      matching: find.byIcon(Icons.add),
+    );
+
+    await tester.tap(add);
+    await tester.pumpAndSettle();
+    expect(find.byType(AddMemberDialog), findsOneWidget);
+    await tester.tap(find.text(dialogCancel));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip(editGroup));
+    await tester.pumpAndSettle();
+    expect(detail.state, isA<DetailViewEditMode>());
+    await tester.tap(find.byIcon(Icons.cancel_outlined));
+    await tester.pumpAndSettle();
+
+    await tester.tap(add);
+    await tester.pumpAndSettle();
+    await tester.tapAt(const Offset(2, 2));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.share));
+    await tester.pumpAndSettle();
+    expect(find.byType(ShareDialog), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('adds, renames, deactivates and deletes a balanced member', (
     tester,
   ) async {

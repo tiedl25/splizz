@@ -67,6 +67,7 @@ class AddMemberDialog extends StatelessWidget {
         ),
       ),
       onConfirmed: () => cubit.addMember(controller.text),
+      onDismissed: cubit.closeAddMemberDialog,
     );
   }
 }
