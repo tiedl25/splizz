@@ -106,7 +106,7 @@ class DetailViewCubit extends Cubit<DetailViewState> {
       if (hasDeletedInvolved) {
         emit(DetailViewShowSnackBar(
           item: state.item,
-          message: 'Cannot remove payoff: one or more payoff transactions involve deleted members'
+          message: cannotRemovePayoffWithDeletedMembers
         ));
         emit(newState);
         return;

@@ -355,7 +355,7 @@ class _DetailViewState extends State<DetailView> {
                   Row(
                     children: [
                       IconButton(
-                        tooltip: state is DetailViewEditMode ? 'Save group' : 'Edit group',
+                        tooltip: state is DetailViewEditMode ? saveGroup : editGroup,
                         onPressed: () { if(state.runtimeType == DetailViewLoaded || state.runtimeType == DetailViewEditMode) cubit.toggleEditMode(update: state.runtimeType == DetailViewEditMode); },
                         icon: state.runtimeType == DetailViewEditMode ? const Icon(Icons.done) : const Icon(Icons.edit)
                       ),

@@ -54,6 +54,12 @@ class CustomDialog extends StatelessWidget {
           alignment: alignment,
           actionsPadding: const EdgeInsets.fromLTRB(20, 5, 20, 15),
           insetPadding: insetPadding,
+          titlePadding: EdgeInsets.fromLTRB(
+            contentPadding.left,
+            24,
+            contentPadding.right,
+            0,
+          ),
           contentPadding: contentPadding,
           scrollable: scrollable,
           title: header ?? (title != null ? Text(title!) : null),
@@ -64,7 +70,7 @@ class CustomDialog extends StatelessWidget {
           actions: onConfirmed != null
             ? [
                 const Divider(
-                  thickness: 0.5,
+                  thickness: 1,
                   indent: 0,
                   endIndent: 0,
                 ),
@@ -75,8 +81,7 @@ class CustomDialog extends StatelessWidget {
                       mainAxisAlignment: MainAxisAlignment.spaceAround,
                       children: [
                         Expanded(
-                          child: CupertinoButton(
-                            padding: const EdgeInsets.symmetric(vertical: 0),
+                          child: TextButton(
                             child: Text(
                               leftText,
                               style: Theme.of(context).textTheme.labelLarge,
@@ -89,8 +94,7 @@ class CustomDialog extends StatelessWidget {
                           endIndent: 5,
                         ),
                         Expanded(
-                          child: CupertinoButton(
-                            padding: const EdgeInsets.symmetric(vertical: 0),
+                          child: TextButton(
                             child: Text(
                               rightText,
                               style: Theme.of(context).textTheme.labelLarge,

@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/cupertino.dart' show CupertinoButton;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -44,6 +43,7 @@ import 'package:splizz/ui/views/detailview.dart';
 import 'package:splizz/ui/views/masterview.dart';
 import 'package:splizz/ui/widgets/detailviewMemberBar.dart';
 import 'package:splizz/ui/widgets/dismissTile.dart';
+import 'package:splizz/ui/dialogs/payoffdialog.dart' show Paymap;
 import 'package:splizz/ui/widgets/customDialog.dart';
 import 'package:splizz/ui/widgets/transactionList.dart';
 import 'package:splizz/models/operation.model.dart';
@@ -609,6 +609,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text(payoffDialogTitle), findsOneWidget);
       expect(
+        tester.getTopLeft(find.text(payoffDialogTitle)).dx,
+        tester.getTopLeft(find.byType(Paymap)).dx,
+      );
+      expect(
         detail.state,
         isA<DetailViewPayoffDialog>().having(
           (state) => state.past,
@@ -669,8 +673,8 @@ void main() {
 
     await tester.tap(undo);
     await tester.pumpAndSettle();
-    final confirm = tester.widget<CupertinoButton>(
-      find.widgetWithText(CupertinoButton, dialogOk),
+    final confirm = tester.widget<TextButton>(
+      find.widgetWithText(TextButton, dialogOk),
     );
     await tester.runAsync(() async {
       final restored = detail.stream.firstWhere(
@@ -1198,8 +1202,8 @@ void main() {
       final master = tester
           .element(find.byType(MasterView, skipOffstage: false))
           .read<MasterViewCubit>();
-      final confirm = tester.widget<CupertinoButton>(
-        find.widgetWithText(CupertinoButton, dialogOk),
+      final confirm = tester.widget<TextButton>(
+        find.widgetWithText(TextButton, dialogOk),
       );
       await tester.runAsync(() async {
         final refreshed = master.stream.firstWhere(
@@ -1245,8 +1249,8 @@ void main() {
     });
     await tester.pumpWidget(MyApp(sharedPreferences: prefs));
     await waitForWidget(tester, find.text(invitedToSplizz2));
-    final confirm = tester.widget<CupertinoButton>(
-      find.widgetWithText(CupertinoButton, dialogOk),
+    final confirm = tester.widget<TextButton>(
+      find.widgetWithText(TextButton, dialogOk),
     );
     await tester.runAsync(() async => confirm.onPressed!());
     await waitForWidget(tester, find.text(noItemsInList));
@@ -1445,9 +1449,9 @@ void main() {
         TextField,
         optionalInvitationEmail,
       );
-      final confirm = find.widgetWithText(CupertinoButton, dialogOk);
+      final confirm = find.widgetWithText(TextButton, dialogOk);
       Future<void> shareLink() async {
-        final button = tester.widget<CupertinoButton>(confirm);
+        final button = tester.widget<TextButton>(confirm);
         await tester.runAsync(() async {
           button.onPressed!();
           await detail.stream
@@ -1982,6 +1986,10 @@ void main() {
     expect(confirmation, findsOneWidget);
     final warning = find.text('This also disables the guest link.');
     expect(warning, findsOneWidget);
+    expect(
+      tester.getTopLeft(find.text('Remove guest access?')).dx,
+      tester.getTopLeft(warning).dx,
+    );
     await tester.tap(find.descendant(
       of: confirmation,
       matching: find.text(dialogCancel),

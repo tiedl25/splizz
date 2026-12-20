@@ -377,12 +377,12 @@ class PayoffDialog extends StatelessWidget {
                 onPressed: () async => await showSelectionDialog(state, payoff),
                 icon: Icon(Icons.share))
           ]),
-          contentPadding: const EdgeInsets.all(5),
+          contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 5),
           scrollable: false,
           content: SizedBox(
             width: MediaQuery.of(context).size.width,
             child: Container(
-                margin: const EdgeInsets.all(10),
+                margin: const EdgeInsets.symmetric(vertical: 10),
                 constraints: BoxConstraints(
                   maxHeight: MediaQuery.of(context).size.height / 1.5,
                 ),

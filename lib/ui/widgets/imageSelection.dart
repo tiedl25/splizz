@@ -86,7 +86,7 @@ class ImageSelection extends StatelessWidget {
             children: [
               Semantics(
                 button: true,
-                label: 'Take a photo',
+                label: takePhoto,
                 child: GestureDetector(
                   onTap: () => imagePickCropper(
                     ImageSource.camera,
@@ -103,7 +103,7 @@ class ImageSelection extends StatelessWidget {
               ),
               Semantics(
                 button: true,
-                label: 'Choose a photo',
+                label: choosePhoto,
                 child: GestureDetector(
                   onTap: () => imagePickCropper(
                     ImageSource.gallery,
